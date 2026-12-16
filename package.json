@@ -1,13 +1,16 @@
 {
   "name": "@opendive/stream",
-  "version": "0.1.0-alpha.1",
-  "description": "Bounded, interruptible visual input for host agents",
+  "version": "0.2.1",
+  "description": "Zero-dependency hybrid visual perception stream, zero-LLM instant lane, and safety orchestrator for browser & coding agents",
+  "license": "MIT",
   "type": "module",
-  "private": true,
   "files": [
     "dist",
     "examples",
-    "README.md"
+    "docs",
+    "README.md",
+    "LICENSE",
+    ".env.example"
   ],
   "exports": {
     ".": {
@@ -27,6 +30,10 @@
       "types": "./dist/gemini.d.ts",
       "import": "./dist/gemini.js"
     },
+    "./llm": {
+      "types": "./dist/llm.d.ts",
+      "import": "./dist/llm.js"
+    },
     "./realtime": {
       "types": "./dist/realtime.d.ts",
       "import": "./dist/realtime.js"
@@ -41,11 +48,16 @@
     }
   },
   "scripts": {
+    "dev": "pnpm run studio",
+    "studio": "pnpm run build && node examples/studio/server.mjs",
+    "example": "pnpm run build && node examples/01-stream-diff-and-roi.mjs",
+    "example:diff": "pnpm run build && node examples/01-stream-diff-and-roi.mjs",
+    "example:hybrid": "pnpm run build && node examples/02-hybrid-instant-safety.mjs",
+    "example:gemini": "pnpm run build && node examples/03-gemini-vision.mjs",
     "build": "tsc -p tsconfig.json",
     "test": "pnpm run build && node --test test/*.test.mjs",
     "demo": "pnpm run build && node playground/build.mjs",
-    "example": "pnpm run build && node examples/host.mjs",
-    "check": "pnpm test && node playground/build.mjs && node examples/host.mjs",
+    "check": "pnpm test && node playground/build.mjs && node examples/host.mjs && node examples/01-stream-diff-and-roi.mjs && node examples/02-hybrid-instant-safety.mjs",
     "test:browser": "pnpm run demo && node test/audio-build.mjs && node test/playground.mjs",
     "test:live": "pnpm run build && node test/live/browser.mjs"
   },

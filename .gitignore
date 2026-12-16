@@ -3,6 +3,7 @@ dist/
 playground/index.html
 *.tgz
 .env*
+!.env.example
 board-*/
 runs-*/
 screenshots/

@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>OpenDive Studio — 混合视觉流 &amp; 智能路由交互实验台</title>
+<style>
+  :root {
+    --bg: #0b1017;
+    --surface: #131b26;
+    --surface-2: #1a2433;
+    --border: #253347;
+    --text: #e6eef8;
+    --muted: #8ea1b8;
+    --accent: #22c55e;
+    --accent-2: #38bdf8;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .shell { max-width: 1240px; margin: 0 auto; padding: 20px 22px 48px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo {
+    width: 32px; height: 32px; border-radius: 9px;
+    background: linear-gradient(135deg, #22c55e, #38bdf8);
+    display: grid; place-items: center; font-weight: 800; color: #08121a; font-size: 16px;
+  }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.3px; }
+  .brand small { display: block; font-size: 12px; color: var(--muted); }
+  .llm-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--surface); font: 12px var(--mono); color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  .dot.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+  .tab {
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    padding: 9px 16px; border-radius: 9px; font: 600 13px/1 inherit; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .tab.active { background: var(--accent-2); color: #07131e; border-color: var(--accent-2); }
+  .panel-view { display: none; }
+  .panel-view.active { display: block; }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px;
+  }
+  @media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px;
+  }
+  .kpi small { color: var(--muted); font-size: 11px; display: block; }
+  .kpi strong { font: 700 21px/1.25 var(--mono); display: block; margin-top: 4px; color: var(--text); }
+  .kpi .sub { font-size: 11px; color: var(--accent); margin-top: 2px; }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 10px 12px;
+  }
+  button.btn {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    padding: 7px 12px; border-radius: 8px; font: 600 12.5px/1 inherit; cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  button.btn:hover { border-color: var(--accent-2); }
+  button.btn.primary { background: var(--accent); color: #06140c; border-color: var(--accent); }
+  button.btn.active-toggle { background: rgba(56, 189, 248, 0.16); border-color: var(--accent-2); color: var(--accent-2); }
+  button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: 1.25fr 1.25fr 0.9fr; gap: 14px; }
+  @media (max-width: 960px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    font-size: 12.5px; font-weight: 600;
+  }
+  .card-head span { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-weight: 400; }
+  .card-body { padding: 14px; }
+  canvas.stage { display: block; width: 100%; height: auto; background: #0a1019; cursor: crosshair; }
+
+  .log-list {
+    font: 12px/1.6 var(--mono); max-height: 210px; overflow-y: auto;
+    background: #090e15; border-top: 1px solid var(--border); padding: 10px 12px;
+  }
+  .log-item { padding: 2px 0; border-bottom: 1px dashed rgba(255,255,255,0.06); }
+  .tag {
+    display: inline-block; padding: 1px 6px; border-radius: 5px; font: 700 11px var(--mono);
+    margin-right: 6px;
+  }
+  .tag-pass { background: rgba(34,197,94,0.18); color: #4ade80; }
+  .tag-skip { background: rgba(148,163,184,0.16); color: #94a3b8; }
+  .tag-warn { background: rgba(245,158,11,0.2); color: #fbbf24; }
+  .tag-deny { background: rgba(239,68,68,0.2); color: #f87171; }
+  .tag-info { background: rgba(56,189,248,0.2); color: #38bdf8; }
+
+  .input-row { display: flex; gap: 8px; margin-bottom: 10px; }
+  input[type="text"], textarea {
+    width: 100%; background: #0a1019; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 12px; font: 13.5px inherit; outline: none;
+  }
+  input[type="text"]:focus, textarea:focus { border-color: var(--accent-2); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .chip {
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    padding: 5px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent-2); }
+
+  .result-box {
+    background: #0a1019; border: 1px solid var(--border); border-radius: 9px;
+    padding: 12px 14px; font: 12.5px/1.6 var(--mono); white-space: pre-wrap;
+  }
+  .slider-row {
+    display: grid; grid-template-columns: 150px 1fr 56px; align-items: center; gap: 10px; margin: 8px 0;
+    font-size: 12.5px; color: var(--muted);
+  }
+  .slider-row output { font-family: var(--mono); text-align: right; color: var(--text); }
+  .roi-preview-wrap {
+    display: grid; place-items: center; min-height: 190px; background: #070b11; padding: 12px;
+  }
+  .roi-preview-wrap canvas { max-width: 100%; max-height: 220px; border: 1px solid var(--accent); border-radius: 6px; }
+  .reply-md { font: 13.5px/1.65 inherit; white-space: pre-wrap; }
+  .setup-banner {
+    background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.4);
+    border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; font-size: 13px;
+  }
+  .setup-banner code { font-family: var(--mono); background: rgba(0,0,0,0.35); padding: 2px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand">
+      <div class="logo">OD</div>
+      <div>
+        <h1>OpenDive Visual Studio <small>@opendive/stream v0.2.1 · 混合视觉流 / 0-LLM 瞬时直达 / 安全门控 / 多模态 LLM</small></h1>
+      </div>
+    </div>
+    <div class="llm-pill" id="llm-pill"><span class="dot" id="llm-dot"></span><span id="llm-status">检查本地 .env 配置…</span></div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="vision">1. 实时视觉流 &amp; ROI 差分可视化（免 Key）</button>
+    <button class="tab" data-tab="hybrid">2. 混合路由 · 0-LLM 瞬时直达 · 安全门控（免 Key）</button>
+    <button class="tab" data-tab="llm">3. 接入真实 Gemini / OpenAI 视觉分析</button>
+  </div>
+
+  <!-- TAB 1: VISUAL STREAM & ROI DIFF -->
+  <section class="panel-view active" id="tab-vision">
+    <div class="kpis">
+      <div class="kpi"><small>采集总帧数</small><strong id="k-accepted">0</strong><div class="sub">实时 15 FPS 监测</div></div>
+      <div class="kpi"><small>有效交付帧数</small><strong id="k-delivered">0</strong><div class="sub" id="k-skip">跳过冗余帧 0%</div></div>
+      <div class="kpi"><small>闪烁光标/静止拦截</small><strong id="k-unchanged">0</strong><div class="sub">零带宽消耗</div></div>
+      <div class="kpi"><small>最新 ROI 区域占比</small><strong id="k-area">—</strong><div class="sub" id="k-save">局部裁剪省流</div></div>
+      <div class="kpi"><small>单帧色度差分耗时</small><strong id="k-ms">0.0 ms</strong><div class="sub">256×144 三通道 RGB</div></div>
+    </div>
+
+    <div class="toolbar">
+      <button class="btn primary" id="btn-flip">切换等亮度红/绿状态灯</button>
+      <button class="btn" id="btn-toast">弹出局部 Toast 通知</button>
+      <button class="btn active-toggle" id="btn-caret">闪烁光标：开（验证抗误触）</button>
+      <button class="btn active-toggle" id="btn-mask">隐私遮罩：开（物理涂黑 Key）</button>
+      <button class="btn" id="btn-clear-draw">清空画布涂鸦</button>
+      <button class="btn" id="btn-share">共享真实浏览器标签页</button>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <div class="card-head">输入源（可直接用鼠标涂鸦）<span id="src-label">模拟业务页面 640×360</span></div>
+        <canvas class="stage" id="src-canvas" width="640" height="360"></canvas>
+      </div>
+      <div class="card">
+        <div class="card-head">OpenDive 交付帧 + 隐私遮罩 + ROI 变化框<span id="out-label">等待变化帧…</span></div>
+        <canvas class="stage" id="out-canvas" width="640" height="360"></canvas>
+      </div>
+      <div class="card">
+        <div class="card-head">实际发送给模型的 ROI 局部图<span id="roi-label">—</span></div>
+        <div class="roi-preview-wrap"><canvas id="roi-canvas" width="240" height="140"></canvas></div>
+        <div class="log-list" id="stream-log"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: HYBRID ROUTER + INSTANT + SAFETY -->
+  <section class="panel-view" id="tab-hybrid">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">指令测试台（同时运行 0-LLM 快车道 + SafetyGate v2.1 + Hybrid 路由）<span>实时微秒级</span></div>
+        <div class="card-body">
+          <div class="input-row">
+            <input type="text" id="cmd-input" value="点击教程" placeholder="输入中英文指令，例如：向下滚动一页 / 点击教程 / rm -rf /" />
+            <button class="btn primary" id="btn-eval-cmd">运行决策</button>
+          </div>
+          <div class="chips" id="preset-chips"></div>
+          <div class="result-box" id="cmd-output">点击上方示例或输入指令查看 OpenDive 实时决策…</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">页面状态模拟器（调整参数观察 decideObservation 路由变化）<span>@opendive/stream/hybrid</span></div>
+        <div class="card-body">
+          <div class="slider-row">
+            <span>DOM 覆盖率 (domCoverage)</span>
+            <input type="range" id="sl-dom" min="0" max="1" step="0.05" value="0.95" />
+            <output id="v-dom">0.95</output>
+          </div>
+          <div class="slider-row">
+            <span>像素变化比 (pixelDiffRatio)</span>
+            <input type="range" id="sl-diff" min="0" max="0.5" step="0.01" value="0.00" />
+            <output id="v-diff">0.00</output>
+          </div>
+          <div class="toolbar" style="margin-top:10px">
+            <label><input type="checkbox" id="cb-canvas" /> 页面含 &lt;canvas&gt;</label>
+            <label><input type="checkbox" id="cb-domchanged" checked /> DOM 已变化</label>
+            <label><input type="checkbox" id="cb-stalled" /> 上步停滞 (stalled)</label>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px">当前模拟页面 AX/DOM 元素表（供中英瞬时点击与安全门控使用）：</div>
+          <div class="result-box" id="ax-table" style="font-size:11.5px;max-height:190px;overflow:auto"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: LIVE GEMINI / OPENAI VISION -->
+  <section class="panel-view" id="tab-llm">
+    <div id="llm-setup-hint" class="setup-banner" style="display:none">
+      尚未检测到本地 API Key。复制 <code>.env.example</code> 为 <code>.env</code> 并填入 <code>GEMINI_API_KEY</code>（或 <code>OPENAI_API_KEY</code>），然后重启 <code>pnpm studio</code> 即可体验真实视觉模型对话（Key 仅保存在本地 Node 服务端，绝不暴露给浏览器）。
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">向真实视觉模型提问（自动复用 Tab 1 的遮罩/ROI 画面）<span id="llm-payload-meta">待发送</span></div>
+        <div class="card-body">
+          <div class="toolbar" style="margin-bottom:10px">
+            <label><input type="radio" name="send-mode" value="masked-full" checked /> 发送隐私遮罩后的完整帧</label>
+            <label><input type="radio" name="send-mode" value="roi" /> 仅发送最新 ROI 变化裁剪图（极限省流）</label>
+          </div>
+          <textarea id="llm-prompt" rows="3">请用简洁中文描述这张画面：1) 当前告警灯是什么颜色？2) 右上角 API Key 是否已被隐私遮罩涂黑？3) 画布上是否有涂鸦或通知？</textarea>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="btn primary" id="btn-ask-llm">发送当前 OpenDive 帧给模型</button>
+            <button class="btn" id="btn-quick-flip-ask">切换红绿灯并立即提问</button>
+          </div>
+          <div style="margin-top:12px;font-size:12px;color:var(--muted)">本次实际上传的图像预览：</div>
+          <div class="roi-preview-wrap" style="margin-top:6px"><img id="llm-sent-img" alt="待发送帧预览" style="max-width:100%;max-height:220px;display:none;border-radius:6px;border:1px solid var(--border)" /></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">模型实时返回 &amp; 带宽/Token 统计<span id="llm-usage">—</span></div>
+        <div class="card-body">
+          <div class="result-box reply-md" id="llm-reply" style="min-height:260px">点击左侧按钮，直接通过本地 Node 代理调用你在 .env 中配置的 Gemini / OpenAI 兼容多模态模型。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+<script type="module" src="/studio.js"></script>
+</body>
+</html>
