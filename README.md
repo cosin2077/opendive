@@ -110,16 +110,20 @@ For full details (including **Gemini Live WebSocket**, custom base URLs, and loc
 
 ## SDK Modules
 
-| Entrypoint | Source | Purpose |
+| Entrypoint | Layer | Purpose |
 |---|---|---|
-| `@opendive/stream` | [src/index.ts](src/index.ts) | `createStream`, `cropPixels` — 256×144 RGB chromatic diff, ROI rects, privacy masks, adaptive `idleFps`, causal `waitForSettle`, single-slot backpressure |
-| `@opendive/stream/hybrid` | [src/hybrid.ts](src/hybrid.ts) | `decideObservation`, `matchElement` — cross-modal visual router & bilingual EN+CJK element grounding |
-| `@opendive/stream/orchestrator` | [src/orchestrator.ts](src/orchestrator.ts) | `matchInstantAction`, `createSafetyGate`, `createOrchestrator` — 0-LLM instant lane, SafetyGate v2.1, streaming action dispatch & early-done verification |
-| `@opendive/stream/llm` | [src/llm.ts](src/llm.ts) | `resolveLlmConfig`, `createVisionClient`, `parseDotEnv` — zero-dep Gemini & OpenAI-compatible multimodal REST config/client with error key redaction |
-| `@opendive/stream/gemini` | [src/gemini.ts](src/gemini.ts) | `geminiLive`, `buildGeminiLiveConfig` — Gemini Live WebSocket adapter with 1 FPS throttling, auto ROI cropping, context compression & session resumption |
-| `@opendive/stream/session` | [src/session.ts](src/session.ts) | `createDive` — text-first live session lifecycle, tool allowlisting/dedup, interrupt & `replace()` |
-| `@opendive/stream/browser` | [src/browser.ts](src/browser.ts) | `attachVideo`, `jpeg`, `attachAudioTrack` — browser `MediaStreamTrack` capture & 16 kHz AudioWorklet PCM |
-| `@opendive/stream/realtime` | [src/realtime.ts](src/realtime.ts) | `observe`, `bindAudio` — sequential inference loop & backpressure-aware audio binding |
+| `@opendive/stream` | [src/core/](src/core/) | `createStream`, `cropPixels`, `createFrameDiffer` — 256×144 RGB chromatic diff, ROI rects, privacy masks, adaptive `idleFps`, causal `waitForSettle`, single-slot backpressure |
+| `@opendive/stream/hybrid` | [src/perception/](src/perception/) | `decideObservation`, `matchElement` — cross-modal visual router & bilingual EN+CJK element grounding |
+| `@opendive/stream/safety` | [src/safety/](src/safety/) | `createSafetyGate`, `isRiskyText`, `isSafeBackOut` — standalone adversarial & 11-language SafetyGate v2.1 |
+| `@opendive/stream/instant` | [src/instant/](src/instant/) | `matchInstantAction` — standalone EN+ZH+ES 0-LLM deterministic fast lane |
+| `@opendive/stream/orchestrator` | [src/orchestration/](src/orchestration/) | `createOrchestrator`, `parseCommandLine` (+ re-exports safety & instant) — streaming action dispatch & speculative early-done |
+| `@opendive/stream/llm` | [src/providers/](src/providers/) | `resolveLlmConfig`, `createVisionClient`, pluggable `VisionDriver` (`geminiRestDriver`, `openaiCompatibleDriver`) |
+| `@opendive/stream/gemini` | [src/providers/gemini-live.ts](src/providers/gemini-live.ts) | `geminiLive`, `buildGeminiLiveConfig` — Gemini Live WebSocket adapter with 1 FPS throttling, auto ROI cropping & session resumption |
+| `@opendive/stream/session` | [src/runtime/session.ts](src/runtime/session.ts) | `createDive` — text-first live session lifecycle, tool allowlisting/dedup, interrupt & `replace()` |
+| `@opendive/stream/browser` | [src/runtime/browser.ts](src/runtime/browser.ts) | `attachVideo`, `jpeg`, `attachAudioTrack` — browser `MediaStreamTrack` capture & 16 kHz AudioWorklet PCM |
+| `@opendive/stream/realtime` | [src/runtime/realtime.ts](src/runtime/realtime.ts) | `observe`, `bindAudio` — sequential inference loop & backpressure-aware audio binding |
+
+See [docs/architecture.md](docs/architecture.md) for the complete 7-layer dependency DAG and host extension interfaces.
 
 ---
 
@@ -152,12 +156,22 @@ Evaluated on `gemini-3.8-flash` + sandboxed Chromium + strict per-trial CDP orig
 
 ```text
 opendive/
-├── src/                  # Zero-dependency TypeScript SDK (@opendive/stream/*)
+├── src/
+│   ├── core/             # Layer 1: Pixel primitives, 256×144 RGB FrameDiffer, bounded DiveStream
+│   ├── perception/       # Layer 2: Cross-modal visual router & EN+CJK grounding
+│   ├── safety/           # Layer 3: SafetyGate v2.1 (anti-obfuscation, homoglyphs, 11-lang rules)
+│   ├── instant/          # Layer 4: Bilingual 0-LLM instant matcher
+│   ├── orchestration/    # Layer 5: Streaming parser & speculative early-done orchestrator
+│   ├── providers/        # Layer 6: Pluggable VisionDriver (Gemini REST, OpenAI-compat) & Gemini Live
+│   ├── runtime/          # Layer 7: Session lifecycle, realtime loop & browser media capture
+│   └── *.ts              # Tree-shakeable subpath barrels (`sideEffects: false`)
 ├── examples/             # Runnable CLI demos + interactive Visual Studio (`pnpm studio`)
-├── docs/                 # Configuration & architecture guides
-├── test/                 # Node test runner suite (unit + live + browser regressions)
+├── docs/                 # Architecture DAG & Gemini/LLM configuration guides
+├── test/                 # Node test runner suite (43 unit + live + browser regressions)
 ├── playground/           # Minimal standalone single-file HTML demo (`pnpm demo`)
+├── .github/workflows/    # GitHub Actions CI (`pnpm check`)
 ├── .env.example          # Gemini & OpenAI-compatible LLM configuration template
+├── CHANGELOG.md
 └── LICENSE               # MIT
 ```
 

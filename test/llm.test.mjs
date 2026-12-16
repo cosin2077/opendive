@@ -114,4 +114,48 @@ test('createVisionClient formats Gemini & OpenAI-compatible requests and redacts
     () => failClient.ask({ prompt: 'hi' }),
     err => !String(err.message).includes('LEAK_TEST_TOKEN_999') && String(err.message).includes('[REDACTED]'),
   )
+
+  // Custom VisionDriver injection check
+  const customClient = createVisionClient(
+    {
+      provider: 'gemini',
+      apiKey: 'CUSTOM_KEY',
+      model: 'custom-vlm',
+      baseUrl: 'https://custom.local',
+    },
+    {
+      driver: {
+        kind: 'gemini',
+        async invoke(_cfg, req) {
+          return { text: `custom:${req.prompt}`, usage: { totalTokens: 7 } }
+        },
+      },
+    },
+  )
+  const customRes = await customClient.ask({ prompt: 'ping' })
+  assert.equal(customRes.text, 'custom:ping')
+  assert.equal(customRes.usage?.totalTokens, 7)
+})
+
+test('layered subpath exports (@opendive/stream/safety, /instant, createFrameDiffer) work standalone', async () => {
+  const { createFrameDiffer } = await import('@opendive/stream')
+  const { createSafetyGate, isRiskyText, isSafeBackOut } = await import('@opendive/stream/safety')
+  const { matchInstantAction } = await import('@opendive/stream/instant')
+
+  const differ = createFrameDiffer({ diff: { mode: 'exact' } })
+  const f1 = { width: 2, height: 2, rgba: new Uint8ClampedArray(16).fill(10) }
+  const f2 = { width: 2, height: 2, rgba: new Uint8ClampedArray(16).fill(10) }
+  const d1 = differ.compute(f1)
+  assert.ok(d1?.structural)
+  d1.commitBaseline()
+  assert.equal(differ.compute(f2), undefined)
+
+  assert.equal(isRiskyText('确认支付'), true)
+  assert.equal(isSafeBackOut('取消'), true)
+  const gate = createSafetyGate()
+  const verdict = await gate.assess({ kind: 'type', text: 'rm -rf /', raw: 'rm -rf /' }, [])
+  assert.equal(verdict.action, 'deny')
+
+  const hit = matchInstantAction('向下滚动一页', [], { width: 1280, height: 840 })
+  assert.equal(hit?.[0]?.kind, 'scroll')
 })

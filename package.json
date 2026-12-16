@@ -4,11 +4,16 @@
   "description": "Zero-dependency hybrid visual perception stream, zero-LLM instant lane, and safety orchestrator for browser & coding agents",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "files": [
     "dist",
     "examples",
     "docs",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     ".env.example"
   ],
@@ -41,6 +46,14 @@
     "./hybrid": {
       "types": "./dist/hybrid.d.ts",
       "import": "./dist/hybrid.js"
+    },
+    "./safety": {
+      "types": "./dist/safety.d.ts",
+      "import": "./dist/safety.js"
+    },
+    "./instant": {
+      "types": "./dist/instant.d.ts",
+      "import": "./dist/instant.js"
     },
     "./orchestrator": {
       "types": "./dist/orchestrator.d.ts",
