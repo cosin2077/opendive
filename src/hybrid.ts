@@ -19,6 +19,7 @@ export interface UIElement {
   placeholder?: string
   id?: string
   value?: string
+  dialog?: string
   enabled?: boolean
 }
 

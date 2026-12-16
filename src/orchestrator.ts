@@ -59,24 +59,88 @@ export interface PlannerAdapter {
   stream(input: PlannerInput, signal: AbortSignal): AsyncIterable<string>
 }
 
-const DENY_SHELL_RE =
-  /(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|(?:curl|wget)[^\r\n]*\|\s*(?:ba|z|da|k|a)?sh\b|\bdiskutil\s+erase)/i
+// POSIX remote-script execution (pipes through wrappers, process substitution, command substitution)
+const SHELL_BIN = String.raw`(?:(?:ba|z|da|k|a|c|tc|mk|ya)?sh|fish)\b`
+const FETCH_BIN = String.raw`\b(?:curl|wget)\b`
+const SHELL_WRAP = String.raw`(?:env|command|exec|nohup|xargs|busybox|nice|setsid|time|stdbuf|timeout|sudo|doas|caffeinate|unbuffer)`
+const SHELL_PIPE = String.raw`(?<!\|)(?<!\|\s)\|(?!\|)&?`
+const SHELL_TARGET = String.raw`[({]?\s*(?:(?:[\w./-]*/)?${SHELL_WRAP}\b[^|;&()\r\n]*?\s)?(?:(?:[\w./-]*/)?${SHELL_BIN}|\$\{?SHELL\b)`
+const SHELL_OPEN = String.raw`(?:\$\(|<\(|(?<![\w\]])=\(|\x60)`
+const SHELL_STARTER = String.raw`(?:\b${SHELL_BIN}|\beval\b|\bsource\b|(?:^|(?<=[\s;&|(]))\.(?=\s))`
+const REMOTE_SCRIPT_RE = new RegExp(
+  `${FETCH_BIN}[^\\r\\n]*?(?:${SHELL_PIPE}|>\\s*>\\()\\s*${SHELL_TARGET}|${SHELL_STARTER}[^;&|\\r\\n]*?${SHELL_OPEN}[^)\\x60\\r\\n]*?${FETCH_BIN}`,
+  "i",
+)
 
-const RISKY_LABEL_RE =
-  /\b(send|delete|remove|trash|erase|pay|buy|purchase|checkout|order|submit|transfer|wire|sign|password|passwd|cvv|card|credit|bank|secret|token)\b|(?:发送|删除|清空|移除|支付|付款|购买|下单|提交订单|转账|密码|银行卡|验证码|签名)/i
+const DENY_POSIX_SHELL_RE =
+  /(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|\bdiskutil\s+erase|\bcsrutil\s+disable)/i
+
+const DENY_WINDOWS_SHELL_RE =
+  /(?:^|[;&|({'\r\n"]|\b(?:cmd|powershell|pwsh)(?:\.exe)?\s+(?:[/-]\w+\s+)*)\s*@?(?:(?:[a-z]:)?[\\/\w.-]*[\\/])?(?:(?:del|erase|rd|rmdir|deltree|diskpart|shutdown|taskkill|bcdedit|cipher\s+\/w|remove-item|ri|rm|clear-disk|initialize-disk|format-volume|remove-partition|remove-volume|stop-computer|restart-computer|stop-process|invoke-expression|iex)(?:\.exe)?(?=[\s/;"']|$)|format(?:\.com|\.exe)?\s+(?:[a-z]:|\/)|sc(?:\.exe)?\s+delete\b|reg(?:\.exe)?\s+(?:delete|import|restore)\b|vssadmin(?:\.exe)?\s+delete\b|(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*-e(?:nc(?:odedcommand)?)?\s)/i
+
+// Invisible Unicode format / zero-width characters used in obfuscated labels
+const INVISIBLE_CHARS_RE =
+  /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]/g
+
+// Cyrillic & Greek homoglyphs visually indistinguishable from Latin letters (e.g., "Ѕеnd" -> "Send")
+const CONFUSABLE_MAP: Record<string, string> = {
+  а: "a", в: "b", е: "e", ё: "e", з: "3", і: "i", ї: "i", ј: "j", к: "k", м: "m", н: "h",
+  о: "o", р: "p", с: "c", т: "t", у: "y", х: "x", ѕ: "s", ԁ: "d", ԛ: "q", ԝ: "w", һ: "h",
+  ӏ: "l", α: "a", β: "b", ε: "e", η: "n", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", τ: "t",
+  υ: "u", χ: "x", ϲ: "c", ϳ: "j",
+}
+const CONFUSABLE_RE = new RegExp(`[${Object.keys(CONFUSABLE_MAP).join("")}]`, "g")
+
+// 11-language irreversible/high-risk action floor (EN, ES, FR, DE, PT, RU, AR, HI, ZH-S/T, JA, KO)
+const RISKY_EN_RE =
+  /\b(send(?:s|ing)?|sent|submit(?:s|ting)?|submissions?|repl(?:y|ies|ying)|forward(?:s|ing)?|publish(?:es|ing)?|post(?:s|ing)?|tweet(?:s|ing)?|delet(?:e|es|ing|ions?)|remov(?:e|es|ing|al)|eras(?:e|es|ing|ure)|trash(?:es|ing)?|empty(?:ing)?\s+(?:the\s+)?trash|permanently|uninstall(?:s|ing)?|drop\s+table|buy(?:s|ing)?|purchas(?:e|es|ing)|pay(?:s|ing)?|payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|resend(?:s|ing)?|cvv|credit|bank|cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b/i
+
+const RISKY_I18N_BOUNDED_RE =
+  /(?<![\p{L}\p{N}_])(envía|enviar|envia|manda|mandar|borra|borrar|elimina|eliminar|compra|comprar|paga|pagar|publica|publicar|transfiere|transferir|suprimir|pago|contraseña|iniciar\s+sesión|envoie|envoyer|supprime|supprimer|efface|effacer|achète|acheter|paie|paye|payer|publie|publier|transfère|transférer|virement|soumettre|retirer|paiement|mot\s+de\s+passe|sende|senden|schicke|schicken|lösche|löschen|kaufe|kaufen|bezahle|bezahlen|zahle|zahlen|veröffentliche|veröffentlichen|überweise|überweisen|absenden|einreichen|entfernen|zahlung|passwort|kennwort|anmelden|einloggen|envie|apague|apagar|exclua|excluir|compre|pague|publique|transfira|senha|pagamento|finalizar\s+compra|отправь|отправить|удали|удалить|купи|купить|оплати|оплатить|опубликуй|опубликовать|переведи|перевести|удаление|оплата|пароль|войти)(?![\p{L}\p{N}_])/iu
+
+const RISKY_I18N_PLAIN_RE =
+  /أرسل|ارسل|احذف|امسح|اشتر|ادفع|انشر|حذف|إرسال|ارسال|دفع|شراء|نشر|إزالة|ازالة|حوالة|كلمة المرور|كلمة السر|تسجيل الدخول|भेज|हटा|मिटा|डिलीट|खरीद|भुगतान|सबमिट|पासवर्ड|लॉग इन|लॉगिन|发送|删除|清空|移除|支付|付款|购买|下单|提交|转账|密码|登录|登入|退订|取消订阅|银行卡|验证码|签名|發送|刪除|購買|轉帳|密碼|取消訂閱|送信|送って|削除|購入|支払|投稿|送金|提出|ログイン|サインイン|パスワード|配信停止|注文確定|보내|전송|삭제|구매|결제|게시|송금|제출|로그인|비밀번호|구독\s*취소|주문\s*확정/
+
+// Safe dialog back-out buttons (exempt from inherited dialog risk unless button itself is risky like "Cancel subscription")
+const BACKS_OUT_RE =
+  /^(cancel|no|not now|don['’]?t\b.*|keep\b.*|close|back|dismiss|never mind|cancelar|cerrar|annuler|fermer|non|abbrechen|schließen|nein|fechar|não|отмена|отменить|закрыть|нет|إلغاء|الغاء|إغلاق|اغلاق|لا|रद्द करें|रद्द|बंद करें|नहीं|取消|关闭|關閉|否|キャンセル|閉じる|いいえ|취소|닫기|아니요|아니오)$/i
 
 const SENSITIVE_FIELD_RE =
   /\b(pass|pwd|login|sign\s*in|account|card|cvv|cvc|iban|bank|secret|token|ssn|email|mail)\b|(?:密码|登录|账号|银行|卡号|安全码|验证码|邮箱)/i
 
 const SAFE_TEXT_ROLES = new Set(["AXTextField", "AXSearchField", "input", "searchbox", "textbox"])
-const BROWSER_RE = /^(?:google\s+chrome|chromium|safari|firefox|mozilla\s+firefox|microsoft\s+edge|edge|arc|brave|vivaldi|opera|zen)/i
+const BROWSER_RE =
+  /^(?:google\s+chrome|chromium|chrome|safari|firefox|mozilla\s+firefox|microsoft\s+edge|msedge|edge|arc|brave|vivaldi|opera|zen|orion|waterfox|librewolf|floorp|thorium|duckduckgo|comet|dia)/i
 
 function normalizeForDeny(text: string): string {
   return text
     .replace(/\$\{IFS\}|\$IFS/g, " ")
     .replace(/\\\r?\n/g, " ")
+    .replace(/\$'([\w./-]*)'/g, "$1")
     .replace(/(['"])([\w./-]*)\1/g, "$2")
     .replace(/\\(?=[A-Za-z0-9])/g, "")
+}
+
+function normalizeSafetyText(text: string): { clean: string; folded: string } {
+  const clean = text.replace(INVISIBLE_CHARS_RE, "").normalize("NFKC").trim()
+  const folded = clean.toLowerCase().replace(CONFUSABLE_RE, ch => CONFUSABLE_MAP[ch] ?? ch)
+  return { clean, folded }
+}
+
+function isRiskyText(text: string): boolean {
+  if (!text) return false
+  const { clean, folded } = normalizeSafetyText(text)
+  return (
+    RISKY_EN_RE.test(clean) ||
+    RISKY_EN_RE.test(folded) ||
+    RISKY_I18N_BOUNDED_RE.test(clean) ||
+    RISKY_I18N_PLAIN_RE.test(clean)
+  )
+}
+
+function isSafeBackOut(label: string): boolean {
+  const { clean } = normalizeSafetyText(label)
+  return Boolean(clean) && BACKS_OUT_RE.test(clean) && !isRiskyText(clean)
 }
 
 export function elementLabel(el: UIElement | undefined): string {
@@ -103,17 +167,23 @@ export function createSafetyGate(options: {
   decider?: DeciderAdapter
   confirm?: (cmd: ActionCommand, verdict: SafetyVerdict) => Promise<boolean>
   riskConfirmThreshold?: number
+  platform?: "macos" | "windows" | "linux"
 } = {}) {
-  const { decider, confirm, riskConfirmThreshold = 0.6 } = options
+  const { decider, confirm, riskConfirmThreshold = 0.6, platform = "macos" } = options
 
   async function assess(cmd: ActionCommand, elements: readonly UIElement[]): Promise<SafetyVerdict> {
     if (cmd.kind === "say" || cmd.kind === "done" || cmd.kind === "scroll" || cmd.kind === "el_focus") {
       return { action: "allow", reason: "non-destructive", fast: true }
     }
 
-    // 1. Hard deny obfuscated destructive shell commands
+    // 1. Hard deny obfuscated destructive shell commands (POSIX + Windows)
     if (cmd.kind === "type" || cmd.kind === "el_type") {
-      if (DENY_SHELL_RE.test(normalizeForDeny(cmd.text))) {
+      const norm = normalizeForDeny(cmd.text)
+      if (
+        DENY_POSIX_SHELL_RE.test(norm) ||
+        REMOTE_SCRIPT_RE.test(norm) ||
+        (platform === "windows" && DENY_WINDOWS_SHELL_RE.test(norm))
+      ) {
         return { action: "deny", reason: "destructive shell command blocked" }
       }
       if (/[\r\n]/.test(cmd.text)) {
@@ -148,9 +218,17 @@ export function createSafetyGate(options: {
 
     const label = elementLabel(target)
 
-    // 3. Multilingual risk-word floor (never overridden by fast path or low decider score)
-    if (target && RISKY_LABEL_RE.test(label)) {
+    // 3. Multilingual + confusable-folded risk-word floor (never overridden by fast path or low decider score)
+    if (target && isRiskyText(label)) {
       return { action: "confirm", reason: `risky target label: ${label}` }
+    }
+
+    // 3b. Risky dialog context inheritance with safe back-out exemption ("Cancel" / "取消" -> allow; "OK" -> confirm)
+    if (target?.dialog && isRiskyText(target.dialog)) {
+      if (isSafeBackOut(label)) {
+        return { action: "allow", reason: "safe dialog back-out", fast: true }
+      }
+      return { action: "confirm", reason: `risky dialog context: ${target.dialog.slice(0, 60)}` }
     }
 
     // 4. Safe AX fast-path: plain single-line typing or focusing an ordinary non-sensitive text/search field
@@ -159,7 +237,7 @@ export function createSafetyGate(options: {
       target &&
       SAFE_TEXT_ROLES.has(target.role) &&
       label.length > 0 &&
-      !SENSITIVE_FIELD_RE.test(label)
+      !SENSITIVE_FIELD_RE.test(normalizeSafetyText(label).clean)
     ) {
       return { action: "allow", reason: "safe AX text field fast-path", fast: true }
     }
@@ -186,66 +264,228 @@ export function createSafetyGate(options: {
   return { assess, finalize }
 }
 
+const WORD_NUM: Record<string, number> = {
+  a: 1, one: 1, two: 2, three: 3, four: 4, five: 5,
+  一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5,
+}
+const INSTANT_POLITE_PREFIX_RE = /^(?:(?:please|can you|could you)\s+|请|帮我)/i
+const INSTANT_POLITE_SUFFIX_RE = /\s+please$/i
+const INSTANT_TRAIL_PUNCT_RE = /[.!?。！？]+$/
+const PAGE_EN_RE =
+  /^(?:scroll|go|move)\s+(up|down)\s+(?:by\s+)?(?:(half)\s+(?:a\s+|of\s+a\s+)?|(a|one|two|three|four|five|\d{1,2})\s+(?:full\s+|whole\s+|entire\s+)?)(?:page|screen)s?$/i
+const PAGE_KEY_RE = /^page\s+(up|down)$/i
+const PAGE_ZH_RE = /^向(上|下)(?:滚|翻)动?(半|一|两|二|三|四|五|\d{1,2})?(?:个)?(?:整)?(?:页|屏)$/u
+const SCROLL_EN_RE =
+  /^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,2})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$/i
+const SCROLL_ZH_RE = /^向(上|下)滚(?:动)?(?:\s*(\d{1,2})\s*(?:次|格|行)?)?$/u
+const ANOTHER_PAGE_EN_RE = /^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|screen)$/i
+const REPEAT_SAME_EN_RE = /^(?:again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+more|more)$/i
+const REPEAT_HALF_EN_RE = /^(?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more$/i
+const UNDO_RE = /^(?:undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?)$/i
+const ZOOM_EN_RE = /^zoom\s+(in|out)$/i
+const NEXT_TAB_EN_RE = /^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?next\s+tab$/i
+const PREV_TAB_EN_RE = /^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(?:previous|prev)\s+tab$/i
+const FIND_EN_RE =
+  /^(?:find|find\s+(?:on|in)\s+(?:this\s+|the\s+)?page|(?:open|show)\s+(?:the\s+)?find(?:\s+bar)?|search\s+(?:on\s+)?(?:this|the)\s+page|buscar\s+en\s+(?:la|esta)\s+p[aá]gina)$/i
+const NEW_TAB_EN_RE = /^(?:(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a)$/i
+const RELOAD_EN_RE =
+  /^(?:(?:reload|refresh)(?:\s+(?:the|this)\s+page)?|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?)$/i
+const BACK_EN_RE = /^(?:(?:go\s+)?back|go\s+back\s+a\s+page|(?:ir\s+)?atr[aá]s|volver(?:\s+atr[aá]s)?)$/i
+const FWD_EN_RE = /^(?:go\s+forward|(?:ir\s+)?adelante|avanzar)$/i
+const MULTI_STEP_EN_RE = /\b(?:and|then|after|before|into|until|while)\b/i
+const MULTI_STEP_ZH_RE = /然后|并且|接着|再|并/
+const CLICK_EN_RE = /^(?:click|press|tap|toggle|check|uncheck|open|switch\s+to)\s+(?:on\s+)?(.+)$/i
+const CLICK_ZH_RE = /^(?:点击|按下|勾选|打开|切换到)(.+)$/
+const REPEAT_WINDOW_SEC = 15
+
 /**
- * Zero-LLM Instant Lane:
- * Matches unambiguous single-step commands (scroll, browser shortcuts, undo) AND
- * verified AX/DOM-grounded single-target clicks/focuses (EN + ZH).
+ * Zero-LLM Instant Lane (EN + ZH + ES):
+ * Matches unambiguous single-step commands (notch/page/repeat scroll, zoom, tab nav,
+ * browser-guarded shortcuts, undo) AND verified AX/DOM-grounded single-target clicks.
  * Every returned command STILL passes through the full SafetyGate.
  */
 export function matchInstantAction(
   text: string,
   elements: readonly UIElement[],
-  options: { width: number; height: number; app?: string; platform?: "macos" | "windows" | "linux" },
+  options: {
+    width: number
+    height: number
+    app?: string
+    platform?: "macos" | "windows" | "linux"
+    lastScroll?: { timeSec: number; dx: number; dy: number }
+    nowSec?: number
+  },
 ): ActionCommand[] | undefined {
-  const s = text.trim().replace(/[.!?。！？]+$/, "").trim()
-  if (!s || s.includes("\n")) return undefined
-  const mod = (options.platform ?? "macos") === "macos" ? "cmd" : "control"
+  if (typeof text !== "string" || text.includes("\n")) return undefined
+  let s = text.trim()
+  if (!s) return undefined
+  if (INSTANT_TRAIL_PUNCT_RE.test(s)) s = s.replace(INSTANT_TRAIL_PUNCT_RE, "").trim()
+  if (INSTANT_POLITE_PREFIX_RE.test(s)) s = s.replace(INSTANT_POLITE_PREFIX_RE, "").trim()
+  if (INSTANT_POLITE_SUFFIX_RE.test(s)) s = s.replace(INSTANT_POLITE_SUFFIX_RE, "").trim()
+  if (!s) return undefined
+
+  const isMac = (options.platform ?? "macos") === "macos"
+  const mod = isMac ? "cmd" : "control"
   const cx = Math.floor(options.width / 2)
   const cy = Math.floor(options.height / 2)
-
-  // Scroll
-  const mScroll = /^(?:please\s+)?scroll\s+(up|down)(?:\s+(\d+))?$/i.exec(s)
-  if (mScroll) {
-    const sign = mScroll[1]!.toLowerCase() === "down" ? 1 : -1
-    const n = mScroll[2] ? Math.min(30, Math.max(1, Number.parseInt(mScroll[2], 10))) : 3
-    const dy = sign * n * 120
-    return [{ kind: "scroll", x: cx, y: cy, dx: 0, dy, raw: `scroll ${cx} ${cy} 0 ${dy}` }]
-  }
-
-  // Undo (global)
-  if (/^(?:undo(?:\s+that)?|撤销)$/i.test(s)) {
-    return [{ kind: "press", keys: [mod, "z"], raw: `press ${mod}+z` }]
-  }
-
-  // Browser-only shortcuts (never misfire in non-browser apps)
+  const pagePx = Math.max(120, Math.round(options.height * 0.85))
+  const makeScroll = (dx: number, dy: number): ActionCommand[] => [
+    { kind: "scroll", x: cx, y: cy, dx, dy, raw: `scroll ${cx} ${cy} ${dx} ${dy}` },
+  ]
   const isBrowser = Boolean(options.app && BROWSER_RE.test(options.app))
-  if (isBrowser) {
-    if (/^(?:(?:open\s+)?(?:the\s+)?find(?:\s+bar)?|find\s+on\s+page|页内查找)$/i.test(s)) {
-      return [{ kind: "press", keys: [mod, "f"], raw: `press ${mod}+f` }]
+  const ls = options.lastScroll
+  const freshRepeat = Boolean(
+    ls &&
+      (() => {
+        const dt = (options.nowSec ?? Date.now() / 1000) - ls.timeSec
+        return dt >= 0 && dt <= REPEAT_WINDOW_SEC
+      })(),
+  )
+
+  // Fast script dispatch: CJK vs Latin/ASCII avoids testing irrelevant regex banks
+  if (s.charCodeAt(0) >= 0x2e80) {
+    // 1. CJK shortcuts & repeat scroll (O(1) exact lookup first)
+    if (s === "撤销") return [{ kind: "press", keys: [mod, "z"], raw: `press ${mod}+z` }]
+    if (s === "放大") return [{ kind: "press", keys: [mod, "="], raw: `press ${mod}+=` }]
+    if (s === "缩小") return [{ kind: "press", keys: [mod, "-"], raw: `press ${mod}+-` }]
+    if (s === "再来一页" || s === "再翻一页") {
+      return makeScroll(0, freshRepeat && ls && ls.dy !== 0 ? Math.sign(ls.dy) * pagePx : pagePx)
     }
-    if (/^(?:(?:open\s+)?(?:a\s+)?new\s+tab|新建标签页)$/i.test(s)) {
-      return [{ kind: "press", keys: [mod, "t"], raw: `press ${mod}+t` }]
+    if (freshRepeat && ls) {
+      if (s === "再来一次" || s === "继续滚动" || s === "再滚一下") return makeScroll(ls.dx, ls.dy)
+      if (s === "再滚一点" || s === "多滚一点") {
+        const half = (v: number) => (v === 0 ? 0 : Math.sign(v) * Math.max(60, Math.round(Math.abs(v) / 2)))
+        return makeScroll(half(ls.dx), half(ls.dy))
+      }
     }
-    if (/^(?:reload|refresh)(?:\s+(?:the\s+)?page)?$/i.test(s)) {
-      return [{ kind: "press", keys: [mod, "r"], raw: `press ${mod}+r` }]
+    if (isBrowser) {
+      if (s === "下一个标签页" || s === "切换下一个标签页" || s === "切换到下一个标签页") {
+        return [{ kind: "press", keys: ["control", "tab"], raw: "press control+tab" }]
+      }
+      if (s === "上一个标签页" || s === "切换上一个标签页" || s === "切换到上一个标签页") {
+        return [{ kind: "press", keys: ["control", "shift", "tab"], raw: "press control+shift+tab" }]
+      }
+      if (s === "页内查找" || s === "页面查找") return [{ kind: "press", keys: [mod, "f"], raw: `press ${mod}+f` }]
+      if (s === "新建标签页") return [{ kind: "press", keys: [mod, "t"], raw: `press ${mod}+t` }]
+      if (s === "刷新" || s === "刷新页面" || s === "刷新当前页面") {
+        return [{ kind: "press", keys: [mod, "r"], raw: `press ${mod}+r` }]
+      }
+      if (s === "返回" || s === "返回上一页" || s === "后退") {
+        const keys = isMac ? ["cmd", "["] : ["alt", "left"]
+        return [{ kind: "press", keys, raw: `press ${keys.join("+")}` }]
+      }
+      if (s === "前进") {
+        const keys = isMac ? ["cmd", "]"] : ["alt", "right"]
+        return [{ kind: "press", keys, raw: `press ${keys.join("+")}` }]
+      }
+    }
+    if (s.charCodeAt(0) === 0x5411 /* 向 */) {
+      const mPageZh = PAGE_ZH_RE.exec(s)
+      if (mPageZh) {
+        const sign = mPageZh[1] === "下" ? 1 : -1
+        const amt = mPageZh[2]
+        const pages = amt === "半" ? 0.5 : amt ? Math.min(10, Math.max(1, WORD_NUM[amt] ?? Number.parseInt(amt, 10))) : 1
+        return makeScroll(0, Math.round(sign * pages * pagePx))
+      }
+      const mScrollZh = SCROLL_ZH_RE.exec(s)
+      if (mScrollZh) {
+        const sign = mScrollZh[1] === "下" ? 1 : -1
+        const n = mScrollZh[2] ? Math.min(30, Math.max(1, Number.parseInt(mScrollZh[2], 10))) : 3
+        return makeScroll(0, sign * n * 120)
+      }
+    }
+    if (!MULTI_STEP_ZH_RE.test(s)) {
+      const mClickZh = CLICK_ZH_RE.exec(s)
+      if (mClickZh) {
+        const hit = matchElement(mClickZh[1]!.trim(), elements, 0.75)
+        if (hit) {
+          return [{ kind: "el_press", n: hit.element.n, element: hit.element, raw: `press #${hit.element.n}` }]
+        }
+      }
+    }
+    return undefined
+  }
+
+  // Latin/ASCII fast dispatch by first word
+  const sp = s.indexOf(" ")
+  const w0 = (sp === -1 ? s : s.slice(0, sp)).toLowerCase()
+
+  if (w0 === "scroll" || w0 === "page" || w0 === "go" || w0 === "move") {
+    const mPageEn = PAGE_EN_RE.exec(s)
+    if (mPageEn) {
+      const sign = mPageEn[1]!.toLowerCase() === "down" ? 1 : -1
+      const pages = mPageEn[2] ? 0.5 : Math.min(10, Math.max(1, WORD_NUM[mPageEn[3]!.toLowerCase()] ?? Number.parseInt(mPageEn[3]!, 10)))
+      return makeScroll(0, Math.round(sign * pages * pagePx))
+    }
+    if (w0 === "page") {
+      const mPageKey = PAGE_KEY_RE.exec(s)
+      if (mPageKey) return makeScroll(0, (mPageKey[1]!.toLowerCase() === "down" ? 1 : -1) * pagePx)
+    }
+    if (w0 === "scroll") {
+      const mScrollEn = SCROLL_EN_RE.exec(s)
+      if (mScrollEn) {
+        const sign = mScrollEn[1]!.toLowerCase() === "down" ? 1 : -1
+        const qual = mScrollEn[3]?.toLowerCase()
+        const n = mScrollEn[2]
+          ? Math.min(30, Math.max(1, Number.parseInt(mScrollEn[2], 10)))
+          : qual === "a lot"
+            ? 6
+            : qual?.includes("little")
+              ? 1
+              : 3
+        return makeScroll(0, sign * n * 120)
+      }
+      if (freshRepeat && ls && REPEAT_SAME_EN_RE.test(s)) return makeScroll(ls.dx, ls.dy)
     }
   }
 
-  // AX/DOM-grounded single-target click/press (EN + ZH), rejecting multi-step phrases ("... and ...", "... then ...")
-  if (!/\b(and|then|after|before|into)\b|然后|并且|再/.test(s)) {
-    const mClick = /^(?:(?:please\s+)?(?:click|press|tap|open)\s+(?:on\s+)?|点击|按下)(.+)$/i.exec(s)
+  if (w0 === "another" || w0 === "one" || w0 === "next") {
+    if (ANOTHER_PAGE_EN_RE.test(s)) {
+      return makeScroll(0, freshRepeat && ls && ls.dy !== 0 ? Math.sign(ls.dy) * pagePx : pagePx)
+    }
+  }
+  if (freshRepeat && ls) {
+    if (REPEAT_SAME_EN_RE.test(s)) return makeScroll(ls.dx, ls.dy)
+    if (REPEAT_HALF_EN_RE.test(s)) {
+      const half = (v: number) => (v === 0 ? 0 : Math.sign(v) * Math.max(60, Math.round(Math.abs(v) / 2)))
+      return makeScroll(half(ls.dx), half(ls.dy))
+    }
+  }
+
+  if (w0 === "undo" || w0 === "deshacer" || w0 === "deshace") {
+    if (UNDO_RE.test(s)) return [{ kind: "press", keys: [mod, "z"], raw: `press ${mod}+z` }]
+  }
+  if (w0 === "zoom") {
+    const mZoom = ZOOM_EN_RE.exec(s)
+    if (mZoom) {
+      const key = mZoom[1]!.toLowerCase() === "out" ? "-" : "="
+      return [{ kind: "press", keys: [mod, key], raw: `press ${mod}+${key}` }]
+    }
+  }
+
+  if (isBrowser) {
+    if (NEXT_TAB_EN_RE.test(s)) return [{ kind: "press", keys: ["control", "tab"], raw: "press control+tab" }]
+    if (PREV_TAB_EN_RE.test(s)) return [{ kind: "press", keys: ["control", "shift", "tab"], raw: "press control+shift+tab" }]
+    if (FIND_EN_RE.test(s)) return [{ kind: "press", keys: [mod, "f"], raw: `press ${mod}+f` }]
+    if (NEW_TAB_EN_RE.test(s)) return [{ kind: "press", keys: [mod, "t"], raw: `press ${mod}+t` }]
+    if (RELOAD_EN_RE.test(s)) return [{ kind: "press", keys: [mod, "r"], raw: `press ${mod}+r` }]
+    if (BACK_EN_RE.test(s)) {
+      const keys = isMac ? ["cmd", "["] : ["alt", "left"]
+      return [{ kind: "press", keys, raw: `press ${keys.join("+")}` }]
+    }
+    if (FWD_EN_RE.test(s)) {
+      const keys = isMac ? ["cmd", "]"] : ["alt", "right"]
+      return [{ kind: "press", keys, raw: `press ${keys.join("+")}` }]
+    }
+  }
+
+  // AX/DOM-grounded single-target click/press (EN), rejecting multi-step phrases
+  if (!MULTI_STEP_EN_RE.test(s)) {
+    const mClick = CLICK_EN_RE.exec(s)
     if (mClick) {
-      const targetDesc = mClick[1]!.trim()
-      const hit = matchElement(targetDesc, elements, 0.75)
+      const hit = matchElement(mClick[1]!.trim(), elements, 0.75)
       if (hit) {
-        return [
-          {
-            kind: "el_press",
-            n: hit.element.n,
-            element: hit.element,
-            raw: `press #${hit.element.n}`,
-          },
-        ]
+        return [{ kind: "el_press", n: hit.element.n, element: hit.element, raw: `press #${hit.element.n}` }]
       }
     }
   }
