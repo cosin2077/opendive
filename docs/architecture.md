@@ -1,5 +1,7 @@
 # OpenDive Architecture (`@opendive/stream`)
 
+**English** | [简体中文](zh-CN/architecture.md)
+
 OpenDive is structured as a **strictly layered, zero-runtime-dependency TypeScript SDK** with an acyclic module dependency graph (DAG), thin subpath entrypoints for tree-shaking, and explicit host extension interfaces.
 
 ---

@@ -1,5 +1,7 @@
 # LLM & Gemini Configuration Guide
 
+**English** | [简体中文](zh-CN/llm-configuration.md)
+
 `@opendive/stream` itself is a **zero-runtime-dependency SDK** that never hardcodes credentials or phones home. When you connect OpenDive to a multimodal LLM (in `pnpm studio`, `examples/03-gemini-vision.mjs`, or your own host agent), you have two clean integration paths:
 
 ---

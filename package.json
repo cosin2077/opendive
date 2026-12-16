@@ -3,6 +3,25 @@
   "version": "0.2.1",
   "description": "Zero-dependency hybrid visual perception stream, zero-LLM instant lane, and safety orchestrator for browser & coding agents",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cosin2077/opendive.git"
+  },
+  "homepage": "https://github.com/cosin2077/opendive#readme",
+  "bugs": {
+    "url": "https://github.com/cosin2077/opendive/issues"
+  },
+  "keywords": [
+    "browser-agent",
+    "computer-use",
+    "coding-agent",
+    "mcp",
+    "multimodal",
+    "vision-stream",
+    "gemini-live",
+    "roi-crop",
+    "safety-gate"
+  ],
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -13,6 +32,7 @@
     "examples",
     "docs",
     "README.md",
+    "README.zh-CN.md",
     "CHANGELOG.md",
     "LICENSE",
     ".env.example"
@@ -71,6 +91,7 @@
     "test": "pnpm run build && node --test test/*.test.mjs",
     "demo": "pnpm run build && node playground/build.mjs",
     "check": "pnpm test && node playground/build.mjs && node examples/host.mjs && node examples/01-stream-diff-and-roi.mjs && node examples/02-hybrid-instant-safety.mjs",
+    "prepublishOnly": "pnpm run check",
     "test:browser": "pnpm run demo && node test/audio-build.mjs && node test/playground.mjs",
     "test:live": "pnpm run build && node test/live/browser.mjs"
   },

@@ -1,5 +1,7 @@
 # OpenDive (`@opendive/stream`)
 
+**English** | [简体中文](README.zh-CN.md)
+
 **Zero-dependency hybrid visual perception stream, 0-LLM instant action lane, and safety orchestrator for Browser & Coding Agents.**
 
 OpenDive sits between your host agent (browser extension, Playwright/MCP server, or coding agent) and multimodal LLMs so your agent stays **fast, cheap, and accurate**:
@@ -41,7 +43,7 @@ Requirements: **Node.js >= 22** (tested on Node 24) and **pnpm**.
 
 ```sh
 pnpm install
-pnpm check       # Type-check + 42 unit tests + runnable CLI examples
+pnpm check       # Type-check + 43 unit tests + runnable CLI examples
 ```
 
 ### 1. Launch the Interactive Visual Studio (Recommended)
@@ -131,7 +133,7 @@ See [docs/architecture.md](docs/architecture.md) for the complete 7-layer depend
 
 ### 1. Real Public Websites — 4-Way Comparison (12 Live Sites × 4 Paradigms = 48 Trials)
 
-Evaluated on `gemini-3.8-flash` + sandboxed Chromium + strict per-trial CDP origin storage isolation (`Storage.clearDataForOrigin`) + independent DOM/Canvas ground-truth verifiers.
+Evaluated on `gemini-3.8-flash` + sandboxed Chromium + strict per-trial CDP origin storage isolation (`Storage.clearDataForOrigin`) + independent DOM/Canvas ground-truth verifiers. Summary: [docs/benchmarks.md](docs/benchmarks.md).
 
 | Paradigm | Pass Rate (12 Sites) | Pass Rate (Solvable 10) | Avg Latency | LLM Requests | Total Tokens | Image Traffic | 0-LLM Instant |
 |---|---:|---:|---:|---:|---:|---:|---:|
