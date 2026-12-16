@@ -1,6 +1,6 @@
 {
   "name": "@opendive/stream",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Zero-dependency hybrid visual perception stream, zero-LLM instant lane, and safety orchestrator for browser & coding agents",
   "license": "MIT",
   "repository": {
@@ -27,8 +27,12 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "bin": {
+    "opendive-mcp": "./mcp/stdio.mjs"
+  },
   "files": [
     "dist",
+    "mcp",
     "examples",
     "docs",
     "README.md",
@@ -78,11 +82,16 @@
     "./orchestrator": {
       "types": "./dist/orchestrator.d.ts",
       "import": "./dist/orchestrator.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js"
     }
   },
   "scripts": {
     "dev": "pnpm run studio",
     "studio": "pnpm run build && node examples/studio/server.mjs",
+    "mcp": "pnpm run build && node mcp/stdio.mjs",
     "example": "pnpm run build && node examples/01-stream-diff-and-roi.mjs",
     "example:diff": "pnpm run build && node examples/01-stream-diff-and-roi.mjs",
     "example:hybrid": "pnpm run build && node examples/02-hybrid-instant-safety.mjs",

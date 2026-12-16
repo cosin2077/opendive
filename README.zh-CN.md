@@ -10,7 +10,7 @@ OpenDive 位于宿主 Agent（浏览器扩展、Playwright/MCP 服务或 Claude 
 - **跨模态混合路由器（`decideObservation`）**：普通结构化 DOM 页面保持 **0 截图**（`dom-only`），仅在进入 `<canvas>`、地图、图表、像素静默变化或操作停滞时自动切换 `visual-priority` / `dom+crop` / `dom+full`。
 - **`256×144` 三通道 RGB 色度网格差分 + ROI 局部裁剪 + 隐私遮罩**：精准捕获等亮度红/绿变色（传统灰度门控会漏检），零成本过滤闪烁文本光标，编码前物理涂黑敏感区域，并仅裁剪变化区域上传。
 - **SafetyGate v2.1 安全门控**：阻断混淆 POSIX/Windows 破坏性命令（NFKC / 隐形字符 / 西里尔-希腊同形字归一化），强制 11 种语言高风险动作确认，并豁免高危弹窗内的安全取消按钮（`Cancel` / `取消`）。
-- **零外部依赖、模型无关**：支持 **Gemini Vision / Gemini Live** 及任意 **OpenAI 兼容视觉模型**（OpenAI、OpenRouter、Qwen-VL、本地 Ollama / vLLM）。
+- **零外部依赖、原生支持 MCP 接入 Coding Agent**：支持 **Gemini Vision / Gemini Live** 与 **OpenAI 兼容视觉模型**，内置 **`opendive-mcp`** 服务（`@opendive/stream/mcp`）与 **ROI `0..1000` 坐标标尺 + 局部放大精修定位器**（`createVisualGrounder`），可直接挂载至 Claude Code / Codex / Antigravity / Cursor / Hermes。
 
 ---
 
@@ -119,7 +119,8 @@ console.log(reply.text, reply.latencyMs, reply.usage)
 | `@opendive/stream/safety` | [src/safety/](src/safety/) | `createSafetyGate`、`isRiskyText`、`isSafeBackOut` — 独立安全门控 v2.1 |
 | `@opendive/stream/instant` | [src/instant/](src/instant/) | `matchInstantAction` — 独立中/英/西 0-LLM 快车道 |
 | `@opendive/stream/orchestrator` | [src/orchestration/](src/orchestration/) | `createOrchestrator`、`parseCommandLine` — 流式动作派发、并发门控与推测式早停 |
-| `@opendive/stream/llm` | [src/providers/](src/providers/) | `resolveLlmConfig`、`createVisionClient`、可插拔 `VisionDriver`（Gemini REST / OpenAI 兼容） |
+| `@opendive/stream/mcp` | [src/mcp/](src/mcp/) + [mcp/](mcp/) | `createOpenDiveMcpHandler`、`opendive-mcp` CLI — 面向 Coding Agent 的零依赖 MCP 服务（[接入指南](docs/zh-CN/mcp-guide.md)） |
+| `@opendive/stream/llm` | [src/providers/](src/providers/) | `resolveLlmConfig`、`createVisionClient`、`createVisualGrounder`（AX → 坐标网格 → 放大精修）、可插拔 `VisionDriver` |
 | `@opendive/stream/gemini` | [src/providers/gemini-live.ts](src/providers/gemini-live.ts) | `geminiLive`、`buildGeminiLiveConfig` — Gemini Live 实时音视频流适配器 |
 | `@opendive/stream/session` | [src/runtime/session.ts](src/runtime/session.ts) | `createDive` — 文字优先实时会话、工具白名单去重、中断与重建 |
 | `@opendive/stream/browser` | [src/runtime/browser.ts](src/runtime/browser.ts) | `attachVideo`、`jpeg`、`attachAudioTrack` — 浏览器 `MediaStream` 与 `16 kHz` 音频采集 |
@@ -149,6 +150,7 @@ console.log(reply.text, reply.latencyMs, reply.usage)
 ## 文档导航
 
 - 架构设计与扩展点：[English](docs/architecture.md) · [简体中文](docs/zh-CN/architecture.md)
+- MCP Coding Agent 接入指南：[English](docs/mcp-guide.md) · [简体中文](docs/zh-CN/mcp-guide.md)
 - Gemini & LLM 配置指南：[English](docs/llm-configuration.md) · [简体中文](docs/zh-CN/llm-configuration.md)
 - 基准评测总结：[English](docs/benchmarks.md) · [简体中文](docs/zh-CN/benchmarks.md)
 - 示例代码说明：[examples/README.md](examples/README.md) · 变更日志：[CHANGELOG.md](CHANGELOG.md)

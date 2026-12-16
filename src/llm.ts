@@ -18,3 +18,4 @@ export { cleanBaseUrl, describeLlmConfig, parseDotEnv, redactSecret, resolveLlmC
 export { geminiRestDriver } from "./providers/gemini-rest.js"
 export { openaiCompatibleDriver } from "./providers/openai-compat.js"
 export { createVisionClient } from "./providers/client.js"
+export { createVisualGrounder, type GroundRequest, type GroundResult } from "./providers/grounder.js"

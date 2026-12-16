@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 (2026-12-16)
+
+### MCP Server for Coding Agents (`@opendive/stream/mcp` & `opendive-mcp`)
+- Added pure, zero-dependency MCP JSON-RPC 2.0 protocol handler (`src/mcp/handler.ts`, exported as `@opendive/stream/mcp`) with 5 tools: `opendive_navigate`, `opendive_observe`, `opendive_act`, `opendive_wait_visual`, and `opendive_ground`.
+- Added executable stdio CLI (`mcp/stdio.mjs`, exposed as `bin.opendive-mcp`) and Playwright/CDP backend (`mcp/playwright-backend.mjs`) preserving `opacity: 0` interactive checkboxes (e.g., React TodoMVC).
+- Added bilingual MCP setup guides ([docs/mcp-guide.md](docs/mcp-guide.md) & [docs/zh-CN/mcp-guide.md](docs/zh-CN/mcp-guide.md)) for Claude Code, Codex, Antigravity, Cursor, and Hermes.
+
+### Coordinate-Grid Overlay & Cascade Visual Grounder
+- Added `overlayCoordinateGrid` and `mapGridPointToViewport` (`src/core/grid-overlay.ts`) — zero-dependency RGBA `0..1000` labeled ruler overlay working in both Node and Chrome MV3.
+- Added `createVisualGrounder` (`src/providers/grounder.ts`) cascading Level-0 AX (0 tokens) → Level-1 Region/Canvas Grid Overlay → Level-2 Zoom-In Refinement.
+- **Live Verification Breakthrough**: Solved Chart.js `chart_legend` (12px `<canvas>` legend, previously 0/4 across all paradigms) with **0px error** (`(677, 216)` vs ground truth `(677, 216)`) in `2.63s / 2,799 tokens` (`red: 23,527 -> 0`), and solved Playwright TodoMVC (`opacity: 0` checkbox) at 0 images.
+
+### Bilingual Documentation
+- Added [README.zh-CN.md](README.zh-CN.md), [docs/benchmarks.md](docs/benchmarks.md), and `docs/zh-CN/{architecture,llm-configuration,benchmarks,mcp-guide}.md`.
+
 ## 0.2.1 (2026-12-16)
 
 ### Architecture & Modularization

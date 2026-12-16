@@ -10,7 +10,7 @@ OpenDive sits between your host agent (browser extension, Playwright/MCP server,
 - **Cross-Modal Hybrid Router** (`decideObservation`): Keeps structured DOM pages at **0 screenshots** (`dom-only`), and automatically activates visual streaming or stall recovery (`visual-priority` / `dom+crop` / `dom+full`) only when touching `<canvas>`, maps, charts, or silent pixel flips.
 - **256×144 RGB Chromatic Grid Diff + ROI Crop + Privacy Mask**: Catches isoluminant color flips (e.g. red→green status indicators), filters blinking text carets at zero cost, physically zeroes sensitive regions before encoding, and crops only the changed bounding box.
 - **SafetyGate v2.1**: Blocks obfuscated POSIX/Windows destructive commands (NFKC / invisible chars / homoglyphs), enforces 11-language risky-action confirmation, and exempts safe back-out buttons (`Cancel` / `取消`) inside risky dialogs.
-- **Model-Agnostic**: Works with **Gemini Vision / Gemini Live**, **OpenAI-compatible VLMs** (OpenAI, OpenRouter, Qwen-VL, local Ollama/vLLM), and zero external runtime dependencies.
+- **Model-Agnostic + MCP Ready**: Works with **Gemini Vision / Gemini Live**, **OpenAI-compatible VLMs**, and ships a built-in **`opendive-mcp`** server (`@opendive/stream/mcp`) + **ROI `0..1000` Coordinate-Grid Zoom Grounder** (`createVisualGrounder`) for Claude Code, Codex, Antigravity, Cursor & Hermes.
 
 ---
 
@@ -119,7 +119,8 @@ For full details (including **Gemini Live WebSocket**, custom base URLs, and loc
 | `@opendive/stream/safety` | [src/safety/](src/safety/) | `createSafetyGate`, `isRiskyText`, `isSafeBackOut` — standalone adversarial & 11-language SafetyGate v2.1 |
 | `@opendive/stream/instant` | [src/instant/](src/instant/) | `matchInstantAction` — standalone EN+ZH+ES 0-LLM deterministic fast lane |
 | `@opendive/stream/orchestrator` | [src/orchestration/](src/orchestration/) | `createOrchestrator`, `parseCommandLine` (+ re-exports safety & instant) — streaming action dispatch & speculative early-done |
-| `@opendive/stream/llm` | [src/providers/](src/providers/) | `resolveLlmConfig`, `createVisionClient`, pluggable `VisionDriver` (`geminiRestDriver`, `openaiCompatibleDriver`) |
+| `@opendive/stream/mcp` | [src/mcp/](src/mcp/) + [mcp/](mcp/) | `createOpenDiveMcpHandler`, `opendive-mcp` CLI — zero-dep MCP JSON-RPC 2.0 server for Claude Code / Codex / Antigravity / Cursor / Hermes ([MCP Guide](docs/mcp-guide.md)) |
+| `@opendive/stream/llm` | [src/providers/](src/providers/) | `resolveLlmConfig`, `createVisionClient`, `createVisualGrounder` (AX → `0..1000` Grid → Zoom), pluggable `VisionDriver` |
 | `@opendive/stream/gemini` | [src/providers/gemini-live.ts](src/providers/gemini-live.ts) | `geminiLive`, `buildGeminiLiveConfig` — Gemini Live WebSocket adapter with 1 FPS throttling, auto ROI cropping & session resumption |
 | `@opendive/stream/session` | [src/runtime/session.ts](src/runtime/session.ts) | `createDive` — text-first live session lifecycle, tool allowlisting/dedup, interrupt & `replace()` |
 | `@opendive/stream/browser` | [src/runtime/browser.ts](src/runtime/browser.ts) | `attachVideo`, `jpeg`, `attachAudioTrack` — browser `MediaStreamTrack` capture & 16 kHz AudioWorklet PCM |
