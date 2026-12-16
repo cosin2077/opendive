@@ -1,0 +1,11 @@
+node_modules/
+dist/
+playground/index.html
+*.tgz
+.env*
+board-*/
+runs-*/
+screenshots/
+test/audio.html
+bench/
+.wrangler/

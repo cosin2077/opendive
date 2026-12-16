@@ -1,0 +1,59 @@
+{
+  "name": "@opendive/stream",
+  "version": "0.1.0-alpha.1",
+  "description": "Bounded, interruptible visual input for host agents",
+  "type": "module",
+  "private": true,
+  "files": [
+    "dist",
+    "examples",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    },
+    "./pcm-worklet.js": "./dist/pcm-worklet.js",
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "import": "./dist/session.js"
+    },
+    "./gemini": {
+      "types": "./dist/gemini.d.ts",
+      "import": "./dist/gemini.js"
+    },
+    "./realtime": {
+      "types": "./dist/realtime.d.ts",
+      "import": "./dist/realtime.js"
+    },
+    "./hybrid": {
+      "types": "./dist/hybrid.d.ts",
+      "import": "./dist/hybrid.js"
+    },
+    "./orchestrator": {
+      "types": "./dist/orchestrator.d.ts",
+      "import": "./dist/orchestrator.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm run build && node --test test/*.test.mjs",
+    "demo": "pnpm run build && node playground/build.mjs",
+    "example": "pnpm run build && node examples/host.mjs",
+    "check": "pnpm test && node playground/build.mjs && node examples/host.mjs",
+    "test:browser": "pnpm run demo && node test/audio-build.mjs && node test/playground.mjs",
+    "test:live": "pnpm run build && node test/live/browser.mjs"
+  },
+  "packageManager": "pnpm@12.28.0",
+  "devDependencies": {
+    "@google/genai": "3.9.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0",
+    "typescript": "6.0.3"
+  }
+}
