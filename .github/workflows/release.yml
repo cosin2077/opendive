@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm check
+      - name: Pack tarball
+        run: npm pack
+      - name: Upload tarball to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TGZ=$(ls opendive-stream-*.tgz | head -n 1)
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
+            && gh release upload "${GITHUB_REF_NAME}" "$TGZ" --clobber \
+            || gh release create "${GITHUB_REF_NAME}" "$TGZ" --title "${GITHUB_REF_NAME}" --generate-notes
+      - name: Publish to npm (when NPM_TOKEN secret is configured)
+        if: ${{ secrets.NPM_TOKEN != '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
