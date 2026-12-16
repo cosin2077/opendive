@@ -431,6 +431,8 @@ export interface ObservationInput {
   domChanged?: boolean
   changedRect?: Rect
   cropBelowAreaRatio?: number
+  /** Set false for hosts whose coordinate tools (e.g., click_at) require full-viewport images (default true). */
+  allowCrop?: boolean
 }
 
 export interface ObservationDecision {
@@ -453,6 +455,7 @@ export function decideObservation(input: ObservationInput): ObservationDecision 
     pixelDiffRatio = 0,
     domChanged = true,
     cropBelowAreaRatio = 0.25,
+    allowCrop = true,
   } = input
 
   // 1. Canvas / map / WebGL / low-DOM surfaces always need visual priority
@@ -464,7 +467,7 @@ export function decideObservation(input: ObservationInput): ObservationDecision 
   // (e.g., canvas charts, CSS-only state flips, SVG/color badges, unannounced toasts)
   const crossModalDiscrepancy = pixelDiffRatio >= 0.0005 && domChanged === false
   if (crossModalDiscrepancy) {
-    if (pixelDiffRatio < cropBelowAreaRatio) {
+    if (allowCrop && pixelDiffRatio < cropBelowAreaRatio) {
       return { mode: "dom+crop", reason: "cross-modal-localized-diff" }
     }
     return { mode: "dom+full", reason: "cross-modal-wide-diff" }
@@ -472,7 +475,7 @@ export function decideObservation(input: ObservationInput): ObservationDecision 
 
   // 3. Explicit chromatic, spatial, graphical, or icon-based user intent
   if (VISUAL_INTENT_RE.test(instruction)) {
-    if (pixelDiffRatio > 0 && pixelDiffRatio < cropBelowAreaRatio && !domChanged) {
+    if (allowCrop && pixelDiffRatio > 0 && pixelDiffRatio < cropBelowAreaRatio && !domChanged) {
       return { mode: "dom+crop", reason: "visual-intent-localized-diff" }
     }
     return { mode: "dom+full", reason: "visual-intent" }
