@@ -20,10 +20,10 @@ import { createStream, type DiveStream } from "../core/stream.js"
 import type { Frame, Pixels, Rect } from "../core/types.js"
 import { jpeg } from "../runtime/browser.js"
 import type { Connection, ProviderEvent } from "../runtime/session.js"
-import { cleanBaseUrl, redactSecret } from "./config.js"
+import { redactSecret } from "./config.js"
 import {
   createLiveInteraction,
-  DEFAULT_LIVE_INTERACTIONS_WS_URL,
+  resolveLiveInteractionsUrls,
   GEMINI_LIVE_1_MODEL,
   GEMINI_LIVE_DUPLEX_1_MODEL,
   geminiLiveInteractions,
@@ -31,7 +31,7 @@ import {
   type GeminiLiveInteractionsOptions,
   type LiveInteractionEvent,
 } from "./gemini-interactions.js"
-import { DEFAULT_GEMINI_BASE_URL } from "./types.js"
+export { resolveLiveInteractionsUrls } from "./gemini-interactions.js"
 
 export type DuplexSidecarStatus = "idle" | "connecting" | "ready" | "closed"
 
@@ -97,33 +97,6 @@ export function validateDuplexVisionConfig(input: DuplexVisionConfigInput): Dupl
     valid: true,
     messageEn: "Duplex video stream sidecar configuration is ready (Gemini Live Interactions API).",
     messageZh: "双工视频流模型配置已就绪（Gemini Live Interactions API）。",
-  }
-}
-
-/**
- * Resolve HTTP REST and WebSocket endpoints for Google's Live Interactions API
- * from an optional custom base URL (handles `https://`, `http://`, `wss://`, and `/v1beta` suffixes).
- */
-export function resolveLiveInteractionsUrls(baseUrl?: string): { baseUrl: string; wsUrl: string } {
-  const raw = baseUrl?.trim()
-  if (!raw) {
-    return { baseUrl: DEFAULT_GEMINI_BASE_URL, wsUrl: DEFAULT_LIVE_INTERACTIONS_WS_URL }
-  }
-  if (raw.startsWith("wss://") || raw.startsWith("ws://")) {
-    return { baseUrl: DEFAULT_GEMINI_BASE_URL, wsUrl: raw }
-  }
-  try {
-    const parsed = new URL(cleanBaseUrl(raw))
-    const trimmedPath = parsed.pathname.replace(/\/+$/u, "")
-    const versionedPath = /\/v1(?:beta|alpha)?$/iu.test(trimmedPath) ? trimmedPath : `${trimmedPath}/v1beta`
-    const httpBase = `${parsed.origin}${versionedPath}`
-    const wsScheme = parsed.protocol === "http:" ? "ws:" : "wss:"
-    return {
-      baseUrl: httpBase,
-      wsUrl: `${wsScheme}//${parsed.host}${versionedPath}/interactions/live`,
-    }
-  } catch {
-    return { baseUrl: DEFAULT_GEMINI_BASE_URL, wsUrl: DEFAULT_LIVE_INTERACTIONS_WS_URL }
   }
 }
 

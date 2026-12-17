@@ -12,7 +12,7 @@ OpenDive 是一个开源 TypeScript SDK。把它接到已有的 Agent 上，就�
 
 假设你切换了看板的时间范围，想问「刚才哪条曲线涨了？」一张新截图能告诉你当前的数值。要回答变化，Agent 还得看到切换前的画面。
 
-宿主可以按需提供一帧，也可以在用户授权后持续提供画面。OpenDive 在本地检测变化，按需把画面交给视觉模型。你的 Agent 拿到描述或坐标后，决定下一步怎么做。
+宿主可以按需提供一帧，也可以在用户授权后持续提供画面。OpenDive 在本地检测变化，按需把画面交给视觉模型。在 Live 会话中，视觉模型能直接调用宿主允许的工具。
 
 - **图表**　比较筛选前后的走势，或定位画在图里的图例。
 - **地图**　找到缩放后出现的标记，返回它在视口里的位置。
@@ -43,24 +43,36 @@ console.log(diff.compute(frame)?.rect)
 
 输出 `{ x: 1, y: 0, width: 1, height: 1 }`，即中间那个像素。这里检测的是画面差异。要理解变化的含义，可以接入视觉模型。
 
-### 给已有 Agent 加上看图能力
+### 手动开启 Live
 
-下面是浏览器宿主中的接入片段。`apiKey` 由用户提供，`pixels` 是宿主获准采集的当前画面，格式为 `{ width, height, rgba: Uint8ClampedArray }`。默认用 Gemini Live 1 看图，主模型只需处理返回的文字和坐标。
+普通浏览时，Agent 继续使用网页结构、无障碍树或按需截图。用户点 Live 后，Gemini Live 1 持续接收画面，直接请求调用你提供的工具。用户点停止后，原来的 Agent 继续工作。不要让两个模型同时操作同一个页面。
+
+下面的浏览器片段使用源码版 `/live` 入口。npm 0.5.0 尚无此入口。请在[源码仓库](https://github.com/cosin2077/opendive)运行 `pnpm install && pnpm build`，使用本地构建。宿主提供用户密钥、字符串标签页 ID、经授权的视频轨、遮罩和回调。
 
 ```js
-import { createDuplexVisionSidecar } from '@opendive/stream/sidecar'
+import { createLiveSession } from '@opendive/stream/live'
+import { attachVideo } from '@opendive/stream/browser'
 
-const vision = createDuplexVisionSidecar({ apiKey })
-try {
-  const { text } = await vision.observe('图中有哪几条线？', { pixels })
-  const { point } = await vision.locate('蓝色图例', { pixels })
-  console.log(text, point)
-} finally {
-  vision.close()
-}
+const live = createLiveSession({
+  sourceId: String(tabId), apiKey, masks,
+  tools: [{
+    name: 'advance_slide',
+    description: 'Go to the next slide in this presentation.',
+    parameters: { type: 'object', properties: {} },
+    execute: (_, { sourceId, signal }) =>
+      host.approveAndAdvance(sourceId, signal)
+  }],
+  onEvent: event => host.render(event)
+})
+
+await live.start()
+await attachVideo(live.stream, videoTrack)
+live.send('翻到下一页，读出标题。', { withNextFrame: true })
 ```
 
-上面的示例只发送一帧给每个问题。要持续跟踪变化，请在同一个会话中先 `await vision.connect()`，每次拿到新画面时调用 `vision.pushFrame(pixels)`，再用 `vision.observe('刚才哪条曲线涨了？')` 提问。结束时调用 `vision.close()`。默认后台最多每秒发送一帧，短暂变化可能漏掉。
+在同一会话中继续用 `live.send(text)` 提问。每秒最多传一帧，可能漏掉短暂变化。同一条文字指令内，相同工具和参数只执行一次。示例中的 `host.approveAndAdvance` 负责核对页面、权限和取消信号，并返回结果对象。停止、换页或出错时调用 `live.close()`，并由宿主释放视频轨。普通 Live 不会保存录屏。
+
+[完整启停示例](examples/05-manual-live.mjs) · [仅供宿主调用的演示学习接口](src/runtime/demonstration.ts)
 
 ### 让编程 Agent 操作浏览器
 

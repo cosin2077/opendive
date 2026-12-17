@@ -43,11 +43,13 @@ export type DiveEvent =
   | Exclude<ProviderEvent, { type: "toolCall" }>
   | { type: "toolCall"; call: ToolCall }
   | { type: "frameSent"; id: number; capturedAt: number; changedAreaRatio: number; salient: boolean }
-  | { type: "skipped"; id: string; reason: "duplicate" | "unknown" | "limit" | "waiting-for-frame" }
+  | { type: "skipped"; id: string; reason: "duplicate" | "unknown" | "limit" | "waiting-for-frame" | "waiting-for-instruction" }
 
 export interface DiveOptions extends StreamOptions {
   provider: Provider
   allowedTools?: readonly string[]
+  /** Keep duplicate protection across frames until another user instruction arrives. */
+  toolScope?: "frame" | "instruction"
   onEvent: (event: DiveEvent) => void
 }
 
@@ -99,6 +101,7 @@ export function createDive(options: DiveOptions) {
   let connection: Connection | undefined
   let lifetime: AbortController | undefined
   let generation = 0
+  let instructed = false
   let frameId: number | undefined
   let paired: { text: string; after: number } | undefined
   let detach: (() => void) | undefined
@@ -124,6 +127,7 @@ export function createDive(options: DiveOptions) {
     connection = undefined
     detach = undefined
     frameId = undefined
+    instructed = false
     paired = undefined
     seen.clear()
     signatures.clear()
@@ -145,7 +149,14 @@ export function createDive(options: DiveOptions) {
     const wire = connection
     if (!wire || state !== "running") return
     if (event.type === "cancel") cancel(event.ids)
-    if (event.type === "interrupted") cancel([...pending.keys()])
+    if (event.type === "interrupted") {
+      cancel([...pending.keys()])
+      instructed = false
+    }
+    if (options.toolScope === "instruction" && event.type === "transcript" && detach && event.text.trim()) {
+      signatures.clear()
+      instructed = true
+    }
     if (event.type !== "toolCall") return onEvent(event)
 
     stream.markActive()
@@ -160,11 +171,13 @@ export function createDive(options: DiveOptions) {
       ? "unknown"
       : paired
         ? "waiting-for-frame"
-        : signatures.has(key)
-          ? "duplicate"
-          : pending.size >= 16
-            ? "limit"
-            : undefined
+        : options.toolScope === "instruction" && !instructed
+          ? "waiting-for-instruction"
+          : signatures.has(key)
+            ? "duplicate"
+            : pending.size >= 16
+              ? "limit"
+              : undefined
     if (reason) {
       wire.respond(request, { skipped: reason })
       return onEvent({ type: "skipped", id, reason })
@@ -196,9 +209,12 @@ export function createDive(options: DiveOptions) {
           const prompt = paired && frame.id > paired.after ? paired : undefined
           await deliver(wire, frame, prompt?.text)
           if (frame.signal.aborted || wire !== connection) continue
-          if (prompt) paired = undefined
+          if (prompt) {
+            paired = undefined
+            instructed = true
+          }
           frameId = frame.id
-          signatures.clear()
+          if (prompt || options.toolScope !== "instruction") signatures.clear()
           onEvent({
             type: "frameSent",
             id: frame.id,
@@ -268,8 +284,9 @@ export function createDive(options: DiveOptions) {
       paired = { text, after: stream.stats.accepted }
       return
     }
-    signatures.clear()
     wire.text(text)
+    signatures.clear()
+    instructed = true
   }
 
   function attachAudio() {

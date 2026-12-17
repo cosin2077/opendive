@@ -12,7 +12,7 @@ OpenDive is an open-source TypeScript SDK that helps your agent follow screen ch
 
 Say you switch the date range on a dashboard and ask, “Which line went up?” A screenshot shows the latest values. To compare them, your agent needs the earlier view too.
 
-Your app can share a single frame on demand or keep sending frames with the user's permission. OpenDive detects changes locally and can send selected frames to a vision model. Your agent gets a description or coordinates and decides what to do next.
+Your app can share a single frame on demand or keep sending frames with the user's permission. OpenDive detects changes locally and can send selected frames to a vision model. In a Live session the vision model can request actions directly through tools your app allows.
 
 - **Charts** — Compare trends across filters or find a legend drawn inside a chart.
 - **Maps** — Locate a marker that appeared after zooming in and get its viewport coordinates.
@@ -43,24 +43,36 @@ console.log(diff.compute(frame)?.rect)
 
 The result is `{ x: 1, y: 0, width: 1, height: 1 }`, the middle pixel. This tells you where the image changed. A vision model can help interpret what changed.
 
-### Give your existing agent a visual tool
+### Start Live manually
 
-This browser integration snippet expects a user-supplied `apiKey` and an authorized frame named `pixels` with shape `{ width, height, rgba: Uint8ClampedArray }`. Gemini Live 1 processes the image by default. Your primary model only needs the returned text and coordinates.
+Keep the usual browser tools for reading the DOM, accessibility tree, or screenshots. When the user starts Live, Gemini Live 1 can follow the screen and request tools directly. Give one model at a time control of the page. Return control to the original agent when the user stops Live.
+
+This browser snippet uses the source build of `/live`, unavailable in npm 0.5.0. Run `pnpm install && pnpm build` in the [source repository](https://github.com/cosin2077/opendive) and use the local build. The host supplies a user key, string tab ID, authorized video track, masks and callbacks.
 
 ```js
-import { createDuplexVisionSidecar } from '@opendive/stream/sidecar'
+import { createLiveSession } from '@opendive/stream/live'
+import { attachVideo } from '@opendive/stream/browser'
 
-const vision = createDuplexVisionSidecar({ apiKey })
-try {
-  const { text } = await vision.observe('Which lines are visible?', { pixels })
-  const { point } = await vision.locate('Blue legend label', { pixels })
-  console.log(text, point)
-} finally {
-  vision.close()
-}
+const live = createLiveSession({
+  sourceId: String(tabId), apiKey, masks,
+  tools: [{
+    name: 'advance_slide',
+    description: 'Go to the next slide in this presentation.',
+    parameters: { type: 'object', properties: {} },
+    execute: (_, { sourceId, signal }) =>
+      host.approveAndAdvance(sourceId, signal)
+  }],
+  onEvent: event => host.render(event)
+})
+
+await live.start()
+await attachVideo(live.stream, videoTrack)
+live.send('Advance one slide and read the title.', { withNextFrame: true })
 ```
 
-This example sends one frame per question. To follow changes, keep the same session open with `await vision.connect()`, call `vision.pushFrame(pixels)` as frames arrive, then ask `vision.observe('Which line went up?')`. Call `vision.close()` when finished. Background delivery defaults to at most one frame per second and can miss brief events.
+Call `live.send(text)` again on the same connection. At most one frame per second is sent, so brief events may be missed. Identical tool arguments are deduplicated within each typed instruction. The example host callback checks the page, approval and cancellation before acting and returns an object. On stop, navigation or failure, call `live.close()` and release the host-owned track. Live does not save a recording.
+
+[Start and stop example](examples/05-manual-live.mjs) · [Host-only demonstration API](src/runtime/demonstration.ts)
 
 ### Connect a coding agent
 

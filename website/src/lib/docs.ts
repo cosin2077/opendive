@@ -9,10 +9,10 @@ export interface DocNavItem {
     slug: string;
     sectionEn: string;
     sectionZh: string;
-    titleEn: "Get started",
-    titleZh: "快速接入",
-    descriptionEn: "Detect a change locally, ask about a frame, or connect a coding agent.",
-    descriptionZh: "先在本地检测变化，再尝试让 Agent 看图或操作浏览器。",
+    titleEn: string;
+    titleZh: string;
+    descriptionEn: string;
+    descriptionZh: string;
     fileEn: string;
     fileZh: string;
 }

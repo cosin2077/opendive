@@ -19,6 +19,33 @@ export const GEMINI_LIVE_1_MODEL = "gemini-live-1"
 export const GEMINI_LIVE_DUPLEX_1_MODEL = "gemini-live-duplex-1"
 export const DEFAULT_LIVE_INTERACTIONS_WS_URL = "wss://generativelanguage.googleapis.com/v1beta/interactions/live"
 
+/**
+ * Resolve HTTP REST and WebSocket endpoints for Google's Live Interactions API
+ * from an optional custom base URL (handles `https://`, `http://`, `wss://`, and `/v1beta` suffixes).
+ */
+export function resolveLiveInteractionsUrls(baseUrl?: string): { baseUrl: string; wsUrl: string } {
+  const raw = baseUrl?.trim()
+  if (!raw) {
+    return { baseUrl: DEFAULT_GEMINI_BASE_URL, wsUrl: DEFAULT_LIVE_INTERACTIONS_WS_URL }
+  }
+  if (raw.startsWith("wss://") || raw.startsWith("ws://")) {
+    return { baseUrl: DEFAULT_GEMINI_BASE_URL, wsUrl: raw }
+  }
+  try {
+    const parsed = new URL(cleanBaseUrl(raw))
+    const trimmedPath = parsed.pathname.replace(/\/+$/u, "")
+    const versionedPath = /\/v1(?:beta|alpha)?$/iu.test(trimmedPath) ? trimmedPath : `${trimmedPath}/v1beta`
+    const httpBase = `${parsed.origin}${versionedPath}`
+    const wsScheme = parsed.protocol === "http:" ? "ws:" : "wss:"
+    return {
+      baseUrl: httpBase,
+      wsUrl: `${wsScheme}//${parsed.host}${versionedPath}/interactions/live`,
+    }
+  } catch {
+    return { baseUrl: DEFAULT_GEMINI_BASE_URL, wsUrl: DEFAULT_LIVE_INTERACTIONS_WS_URL }
+  }
+}
+
 export type GeminiLiveInteractionsModel =
   | typeof GEMINI_LIVE_1_MODEL
   | typeof GEMINI_LIVE_DUPLEX_1_MODEL
@@ -330,6 +357,7 @@ export function geminiLiveInteractions(options: GeminiLiveInteractionsOptions): 
   return {
     maxFps: 1000 / Math.max(1, minFrameIntervalMs),
     async connect(emit: (event: ProviderEvent) => void, signal: AbortSignal) {
+      signal.throwIfAborted()
       const secret = authToken || apiKey || ""
       const url = authToken
         ? `${wsUrl}?auth_token=${encodeURIComponent(authToken)}`
@@ -342,6 +370,11 @@ export function geminiLiveInteractions(options: GeminiLiveInteractionsOptions): 
         : (new WebSocket(url) as unknown as LiveInteractionSocket)
       const socket: LiveInteractionSocket =
         maybeSocket instanceof Promise ? await maybeSocket : maybeSocket
+
+      if (signal.aborted) {
+        socket.close(1000, "aborted")
+        signal.throwIfAborted()
+      }
 
       const transcripts = new Map<string, "user" | "model">()
       let closed = false
@@ -412,7 +445,7 @@ export function geminiLiveInteractions(options: GeminiLiveInteractionsOptions): 
         } catch {
           return
         }
-        if (!msg || typeof msg.event_type !== "string") return
+        if (closed || signal.aborted || !msg || typeof msg.event_type !== "string") return
         onRawEvent?.(msg)
 
         switch (msg.event_type) {
@@ -461,10 +494,13 @@ export function geminiLiveInteractions(options: GeminiLiveInteractionsOptions): 
             emit({ type: "resumptionUpdate", handle: interactionId, resumable: true })
             break
           case "interaction.completed":
-          case "interaction.cancelled":
-            closed = true
+          case "interaction.cancelled": {
             stopKeepalive()
+            const error = new Error("Live Interaction ended by server")
+            if (!isConnected) rejectConnected(error)
+            else emit({ type: "error", error })
             break
+          }
           case "error": {
             const detail = redactSecret(msg.error?.message ?? "Live Interactions server error", secret)
             const err = new Error(detail)
@@ -500,7 +536,13 @@ export function geminiLiveInteractions(options: GeminiLiveInteractionsOptions): 
         sendJson({ event_type: "interaction.connect", id: interactionId })
       }
 
-      await connectedPromise
+      try {
+        await connectedPromise
+      } catch (error) {
+        signal.removeEventListener("abort", onAbort)
+        onAbort()
+        throw error
+      }
 
       return {
         pairedInput: !isDuplex,

@@ -18,19 +18,27 @@ frame.rgba.set([255, 0, 0, 255], 4)
 console.log(diff.compute(frame)?.rect)`,
         },
         vision: {
-            title: zh ? "询问画面" : "Ask about a frame",
-            hint: zh ? "浏览器接入片段。由你的应用提供用户的 Gemini 密钥 apiKey 和获准分享的画面 pixels。每次提问会将该帧发给 Google，可能产生费用。"
-                : "Browser integration snippet. Your app supplies the user’s Gemini apiKey and an authorized frame named pixels. Each query sends that frame to Google and may incur charges.",
-            code: `import { createDuplexVisionSidecar } from '@opendive/stream/sidecar'
+            title: "Live",
+            hint: zh ? "手动开启后，Live 可以看画面并请求翻页。示例需要源码版 SDK、用户授权的视频轨和宿主回调。停止时释放视频轨。"
+                : "Start Live manually to let it see the slides and request a page turn. This snippet requires a source build, an authorized track and host callbacks. Release the track on stop.",
+            code: `import { createLiveSession } from '@opendive/stream/live'
+import { attachVideo } from '@opendive/stream/browser'
 
-const vision = createDuplexVisionSidecar({ apiKey })
-try {
-  const { text } = await vision.observe('${zh ? "图中有哪几条线？" : "Which lines are visible?"}', { pixels })
-  const { point } = await vision.locate('${zh ? "蓝色图例" : "Blue legend label"}', { pixels })
-  console.log(text, point)
-} finally {
-  vision.close()
-}`,
+const live = createLiveSession({
+  sourceId: String(tabId), apiKey, masks,
+  tools: [{
+    name: 'advance_slide',
+    description: 'Go to the next slide in this presentation.',
+    parameters: { type: 'object', properties: {} },
+    execute: (_, { sourceId, signal }) =>
+      host.approveAndAdvance(sourceId, signal)
+  }],
+  onEvent: event => host.render(event)
+})
+
+await live.start()
+await attachVideo(live.stream, videoTrack)
+live.send('${zh ? "翻到下一页，读出标题。" : "Advance one slide and read the title."}', { withNextFrame: true })`,
         },
         mcp: {
             title: zh ? "浏览器工具" : "Browser tools",
@@ -73,11 +81,11 @@ export function CodeShowcase({ locale }: { locale: Locale }) {
                         {isZh ? "接入方式" : "Integration"}
                     </div>
                     <h2 className="mt-2 text-3xl font-semibold tracking-[-0.03em] text-slate-950 dark:text-white sm:text-4xl">
-                        {isZh ? "给现有 Agent 加上视觉能力" : "Keep your agent and your model."}
+                        {isZh ? "让 Agent 看画面，也能动手操作" : "Give Live the tools it needs."}
                     </h2>
                     <p className="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-slate-300">
-                        {isZh ? "应用负责取得授权、选择画面和执行操作。OpenDive 在本地检测变化。需要看懂画面时，可以请 Gemini Live 分析，再将文字或坐标返回给主模型。"
-                            : "Your app controls permissions, capture, and actions. OpenDive can detect changes locally or ask Gemini Live to return text or coordinates to your primary model."}
+                        {isZh ? "平时照常使用你的 Agent。手动开启 Live 后，视觉模型能边看边操作。哪些工具可以用、哪些动作要确认，由你的应用决定。"
+                            : "Keep your usual agent until you start Live. The vision model can then request actions as the screen changes. Your app controls the tools and approvals."}
                     </p>
                 </div>
 

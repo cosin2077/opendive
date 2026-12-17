@@ -55,6 +55,9 @@ export async function verify(page, check = () => {}) {
   await click('断开音轨')
   await page.getByText('已断开，原音轨由宿主释放').waitFor()
   await snapshot('detached')
+  await click('验证录制回放')
+  await page.locator('#playback').filter({hasText:'"closed":true'}).waitFor({timeout:24000})
+  await snapshot('recording')
   assert.deepEqual(errors,[])
   console.log('PASS: capture, JPEG, replacement, interrupt, resume, restart, PCM, detach')
 }

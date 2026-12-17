@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added `@opendive/stream/live` for explicitly started Gemini Live 1 sessions. Host-provided tools execute serially and repeated identical requests are suppressed across frames within a text instruction. Closing aborts outstanding calls.
+- Added read-only `learnFromDemonstration` for video recordings and ordered RGBA samples. Its only model tool returns a structured draft for review. No capture, recording, saving, or replay of actions starts automatically.
+- The previous sidecar entry remains available for existing consumers. New integrations can use one Live session for continuous video and tools.
+
 ## 0.5.0 (2026-12-17)
 
 ### Decoupled Duplex Video Stream Sidecar (`@opendive/stream/sidecar` & `@opendive/stream/gemini`)
