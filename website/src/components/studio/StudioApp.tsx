@@ -69,6 +69,7 @@ interface ChatMessage {
     text: string;
     time: string;
     hasAudio?: boolean;
+    interrupted?: boolean;
     toolName?: string;
     isAuthError?: boolean;
 }
@@ -246,7 +247,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const diveRef = useRef<ReturnType<typeof createDive> | null>(null);
     const wsFeedTimerRef = useRef<number | null>(null);
     const audioCtxRef = useRef<AudioContext | null>(null);
+    const activeAudioSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
     const nextAudioAtRef = useRef(0);
+    const bargeInTimerRef = useRef<number | null>(null);
     const meterRafRef = useRef<number | null>(null);
     const meterCtxRef = useRef<AudioContext | null>(null);
     const activeModelMsgIdRef = useRef<string | null>(null);
@@ -281,6 +284,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     useEffect(() => {
         speakerMutedRef.current = speakerMuted;
         if (audioElRef.current) audioElRef.current.muted = speakerMuted;
+        if (speakerMuted) {
+            for (const src of activeAudioSourcesRef.current) {
+                try { src.stop(); src.disconnect(); } catch {}
+            }
+            activeAudioSourcesRef.current.clear();
+            if (audioCtxRef.current) nextAudioAtRef.current = audioCtxRef.current.currentTime;
+        }
     }, [speakerMuted]);
 
     // Dismiss Settings popover on outside click & Escape; dismiss BYOK modal on Escape (capture phase!)
@@ -605,6 +615,50 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         [isZh, pushLog],
     );
 
+    // --- Flush queued WebAudio PCM playback immediately (barge-in / stop / mute) ---
+    const flushPcmQueue = useCallback(() => {
+        for (const src of activeAudioSourcesRef.current) {
+            try {
+                src.onended = null;
+                src.stop();
+                src.disconnect();
+            } catch {}
+        }
+        activeAudioSourcesRef.current.clear();
+        if (audioCtxRef.current) {
+            nextAudioAtRef.current = audioCtxRef.current.currentTime;
+        } else {
+            nextAudioAtRef.current = 0;
+        }
+    }, []);
+
+    // --- Unified Barge-In Handler (WebRTC + WebSocket, Live 1 + Duplex 1) ---
+    const handleBargeIn = useCallback(() => {
+        flushPcmQueue();
+        const interruptedId = activeModelMsgIdRef.current;
+        activeModelMsgIdRef.current = null;
+        if (interruptedId) {
+            setMessages((prev) =>
+                prev.map((m) => (m.id === interruptedId ? { ...m, interrupted: true } : m)),
+            );
+        }
+        sendingTurnRef.current = false;
+        setSendingTurn(false);
+        if (turnUnlockTimerRef.current !== null) {
+            window.clearTimeout(turnUnlockTimerRef.current);
+            turnUnlockTimerRef.current = null;
+        }
+        setAiLevel(0);
+        setLiveSubtitle((prev) => (prev?.source === "model" ? null : prev));
+        setDuplexPhase("interrupted");
+        pushLog("BARGE-IN", "warn", isZh ? "⚡ 已即时打断 AI 语音并清空播放缓冲" : "⚡ Barge-in — audio queue flushed");
+        if (bargeInTimerRef.current !== null) window.clearTimeout(bargeInTimerRef.current);
+        bargeInTimerRef.current = window.setTimeout(() => {
+            setDuplexPhase((cur) => (cur === "interrupted" ? "listening" : cur));
+            bargeInTimerRef.current = null;
+        }, 1200);
+    }, [flushPcmQueue, isZh, pushLog]);
+
     // --- 24 kHz WebAudio PCM Playback (WebSocket mode) ---
     const playPcm24kBase64 = useCallback(
         (b64: string) => {
@@ -636,6 +690,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 const src = ctx.createBufferSource();
                 src.buffer = buf;
                 src.connect(ctx.destination);
+                activeAudioSourcesRef.current.add(src);
+                src.onended = () => {
+                    activeAudioSourcesRef.current.delete(src);
+                    if (activeAudioSourcesRef.current.size === 0) setAiLevel(0);
+                };
                 const now = ctx.currentTime;
                 if (nextAudioAtRef.current < now) nextAudioAtRef.current = now + 0.02;
                 src.start(nextAudioAtRef.current);
@@ -741,10 +800,15 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 window.clearTimeout(turnUnlockTimerRef.current);
                 turnUnlockTimerRef.current = null;
             }
+            if (bargeInTimerRef.current !== null) {
+                window.clearTimeout(bargeInTimerRef.current);
+                bargeInTimerRef.current = null;
+            }
             if (meterRafRef.current !== null) {
                 cancelAnimationFrame(meterRafRef.current);
                 meterRafRef.current = null;
             }
+            flushPcmQueue();
             transcriptSourcesRef.current.clear();
             stopWsMic();
             try {
@@ -780,7 +844,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 appendSystemMessage(reason);
             }
         },
-        [appendSystemMessage, pushLog, stopWsMic],
+        [appendSystemMessage, flushPcmQueue, pushLog, stopWsMic],
     );
 
     useEffect(() => {
@@ -942,6 +1006,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     tools: STUDIO_TOOLS,
                     thinkingLevel: "low",
                     speechConfig: [{ voice, language: isDuplex ? "en-US" : isZh ? "zh-CN" : "en-US" }],
+                    audioConfig: { activity_handling: "start_of_activity_interrupts" },
                     mintAuthToken: true,
                 });
                 if (connectSeqRef.current !== mySeq) return;
@@ -1031,10 +1096,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 activeUserMsgIdRef.current = null;
                                 scheduleSubtitleFade(5200);
                             } else if (msg.event_type === "output.interrupted") {
-                                activeModelMsgIdRef.current = null;
-                                setDuplexPhase("interrupted");
-                                pushLog("BARGE-IN", "warn", isZh ? "⚡ 检测到实时插嘴打断" : "⚡ Natural barge-in detected");
-                                window.setTimeout(() => setDuplexPhase("listening"), 1200);
+                                handleBargeIn();
                             } else if (msg.event_type === "function_call" && msg.name) {
                                 const result = executeStudioTool(msg.name, (msg.arguments || {}) as Record<string, unknown>);
                                 const replyPayload = JSON.stringify({
@@ -1197,9 +1259,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 const result = executeStudioTool(ev.call.name, ev.call.args);
                                 ev.call.respond(result);
                             } else if (ev.type === "interrupted") {
-                                activeModelMsgIdRef.current = null;
-                                setDuplexPhase("interrupted");
-                                pushLog("BARGE-IN", "warn", isZh ? "⚡ 实时打断" : "⚡ Interrupted");
+                                handleBargeIn();
                             } else if (ev.type === "turnComplete") {
                                 activeModelMsgIdRef.current = null;
                                 sendingTurnRef.current = false;
@@ -1276,6 +1336,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             appendTranscriptDelta,
             attachAudioMeters,
             executeStudioTool,
+            handleBargeIn,
             isZh,
             markModelAudioReceived,
             model,
@@ -2264,6 +2325,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                     <span className="inline-flex items-center gap-0.5 text-indigo-500 dark:text-[#a5b4fc]">
                                                         <Volume2 className="h-2.5 w-2.5" />
                                                         {isZh ? "语音" : "Voice"}
+                                                    </span>
+                                                )}
+                                                {m.interrupted && (
+                                                    <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
+                                                        ⚡ {isZh ? "已打断" : "Interrupted"}
                                                     </span>
                                                 )}
                                             </div>
