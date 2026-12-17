@@ -1,7 +1,9 @@
 import { useRef, useState, type PointerEvent } from "react";
 import {
     BedDouble,
+    CheckCircle2,
     ChevronDown,
+    Coffee,
     Heart,
     MapPin,
     Minus,
@@ -11,22 +13,22 @@ import {
     X,
     LocateFixed,
     TrainFront,
-    ArrowUpDown,
 } from "lucide-react";
 
 const properties = [
-    ["海岸行馆", "Coast House", 980, 4.8, 3, 0, 325, 315, true],
-    ["映湾酒店", "Baylight Hotel", 1280, 4.9, 2, 2, 405, 326, true],
-    ["柚木居", "Teak Studios", 720, 4.5, 6, 1, 396, 254, false],
-    ["九龙花园", "Kowloon Garden", 850, 4.6, 4, 7, 315, 186, false],
-    ["海港阁", "Harbour Loft", 1480, 4.8, 4, 5, 452, 276, true],
-    ["弥敦公寓", "Nathan Suites", 690, 4.3, 5, 4, 375, 137, false],
-    ["漾日酒店", "Daybreak", 1120, 4.7, 8, 6, 496, 202, false],
-    ["橙光旅舍", "Amber Rooms", 560, 4.2, 9, 1, 288, 118, false],
-    ["天际客栈", "Skyline Inn", 940, 4.7, 6, 7, 442, 159, false],
-    ["星海南岸", "South Pier", 1780, 4.9, 3, 0, 537, 245, true],
-    ["西岸小筑", "Westside", 880, 4.6, 7, 5, 236, 205, true],
-    ["都会酒店", "Metro Hotel", 780, 4.4, 2, 2, 558, 110, false],
+    // [zhName, enName, price, rating, mtrMin, photoIdx, mapX, mapY, seaView, breakfast]
+    ["海岸行馆", "Coast House", 980, 4.8, 3, 0, 325, 315, true, true],
+    ["映湾酒店", "Baylight Hotel", 1280, 4.9, 2, 2, 405, 326, true, true],
+    ["柚木居", "Teak Studios", 720, 4.5, 6, 1, 396, 254, false, false],
+    ["九龙花园", "Kowloon Garden", 850, 4.6, 4, 7, 315, 186, false, true],
+    ["海港阁", "Harbour Loft", 1480, 4.8, 4, 5, 452, 276, true, false],
+    ["弥敦公寓", "Nathan Suites", 690, 4.3, 5, 4, 375, 137, false, false],
+    ["漾日酒店", "Daybreak", 1120, 4.7, 8, 6, 496, 202, false, true],
+    ["橙光旅舍", "Amber Rooms", 560, 4.2, 9, 1, 288, 118, false, false],
+    ["天际客栈", "Skyline Inn", 940, 4.7, 6, 7, 442, 159, false, true],
+    ["星海南岸", "South Pier", 1780, 4.9, 3, 0, 537, 245, true, true],
+    ["西岸小筑", "Westside", 880, 4.6, 7, 5, 236, 205, true, false],
+    ["都会酒店", "Metro Hotel", 780, 4.4, 2, 2, 558, 110, false, true],
 ] as const;
 type Hotel = (typeof properties)[number];
 const places = [
@@ -47,11 +49,16 @@ export function HotelMap({ zh }: { zh: boolean }) {
     const [rating, setRating] = useState(false);
     const [sea, setSea] = useState(false);
     const [metro, setMetro] = useState(false);
+    const [breakfast, setBreakfast] = useState(false);
     const [savedOnly, setSavedOnly] = useState(false);
     const [saved, setSaved] = useState<string[]>([]);
     const [sort, setSort] = useState(0);
+    const [nights, setNights] = useState(2);
     const [query, setQuery] = useState("");
     const [selected, select] = useState<Hotel>();
+    const [roomTier, setRoomTier] = useState<"standard" | "deluxe">("standard");
+    const [guestNote, setGuestNote] = useState("");
+    const [confirmed, setConfirmed] = useState<{ hotel: string; tier: "standard" | "deluxe"; note: string; total: number; nights: number } | null>(null);
     const [price, setPrice] = useState(false);
     const [hover, setHover] = useState<Hotel>();
     const [zoom, setZoom] = useState(1.34);
@@ -66,12 +73,17 @@ export function HotelMap({ zh }: { zh: boolean }) {
             (!rating || h[3] >= 4.5) &&
             (!sea || h[8]) &&
             (!metro || h[4] <= 5) &&
+            (!breakfast || h[9]) &&
             (!savedOnly || saved.includes(h[1])) &&
             (h[0] + " " + h[1]).toLowerCase().includes(query.trim().toLowerCase()),
     );
-    if (sort) results.sort((a, b) => (sort === 1 ? a[2] - b[2] : b[3] - a[3]));
+    if (sort) results.sort((a, b) => (sort === 1 ? a[2] - b[2] : b[3] - a[3] || a[2] - b[2]));
     const active = selected && results.includes(selected) ? selected : undefined;
     function open(h: Hotel) {
+        if (selected !== h) {
+            setRoomTier("standard");
+            setConfirmed(null);
+        }
         select(h);
         setPrice(false);
         pan([h[6], h[7]]);
@@ -83,7 +95,7 @@ export function HotelMap({ zh }: { zh: boolean }) {
         return (
             <button
                 aria-pressed={on}
-                aria-label={(zh ? "收藏 " : "Save ") + title(h)}
+                aria-label={(on ? (zh ? "已收藏 " : "Saved ") : zh ? "收藏 " : "Save ") + title(h)}
                 className="od-fav"
                 onClick={() => setSaved(on ? saved.filter((id) => id !== h[1]) : [...saved, h[1]])}
             >
@@ -95,6 +107,7 @@ export function HotelMap({ zh }: { zh: boolean }) {
         [rating, setRating, "4.5+"],
         [sea, setSea, zh ? "海景" : "Sea view"],
         [metro, setMetro, zh ? "地铁 5 分钟内" : "MTR ≤ 5 min"],
+        [breakfast, setBreakfast, zh ? "含早餐" : "Breakfast"],
         [savedOnly, setSavedOnly, (zh ? "收藏 " : "Saved ") + saved.length],
     ] as const;
     function move(e: PointerEvent<HTMLDivElement>) {
@@ -106,6 +119,8 @@ export function HotelMap({ zh }: { zh: boolean }) {
     const px = Math.max(276 / zoom, Math.min(750 - 276 / zoom, center[0]));
     const py = Math.max(216 / zoom, Math.min(540 - 216 / zoom, center[1]));
     const position = (x: number, y: number) => ({ left: 276 + (x - px) * zoom, top: 216 + (y - py) * zoom });
+    const activeNightly = active ? active[2] + (roomTier === "deluxe" ? 180 : 0) : 0;
+    const activeTotal = activeNightly * nights;
     return (
         <div className="od-stays">
             <header>
@@ -129,7 +144,14 @@ export function HotelMap({ zh }: { zh: boolean }) {
                         }}
                     />
                 </label>
-                <span>{zh ? "模拟房源 · 每晚房价" : "Demo listings · per night"}</span>
+                <button
+                    className="od-nights"
+                    aria-label={zh ? "切换入住晚数" : "Switch nights"}
+                    onClick={() => setNights((n) => (n >= 3 ? 1 : n + 1))}
+                >
+                    {zh ? `12/20–22 · ${nights} 晚` : `Dec 20–22 · ${nights}N`}
+                </button>
+                <span>{zh ? "模拟房源" : "Demo listings"}</span>
             </header>
             <div className="od-filters">
                 <button aria-pressed={max !== 2000} onClick={() => setPrice(!price)}>
@@ -155,10 +177,13 @@ export function HotelMap({ zh }: { zh: boolean }) {
                         setSea(false);
                         setRating(false);
                         setMetro(false);
+                        setBreakfast(false);
                         setSavedOnly(false);
                         setQuery("");
                         setPrice(false);
                         setSort(0);
+                        setConfirmed(null);
+                        setGuestNote("");
                         select(undefined);
                     }}
                 >
@@ -199,14 +224,17 @@ export function HotelMap({ zh }: { zh: boolean }) {
                     <b>
                         {results.length} {zh ? "家酒店" : "stays"}
                     </b>
-                    <button onClick={() => setSort((sort + 1) % 3)}>
-                        <ArrowUpDown size={13} />
-                        {
-                            (zh
-                                ? ["推荐排序", "价格从低到高", "评分最高"]
-                                : ["Recommended", "Lowest price", "Top rated"])[sort]
-                        }
-                    </button>
+                    <div className="od-sort-tabs">
+                        {(zh ? ["推荐", "低价", "高分"] : ["Featured", "Lowest", "Top rated"]).map((lbl, idx) => (
+                            <button
+                                key={lbl}
+                                aria-pressed={sort === idx}
+                                onClick={() => setSort(idx)}
+                            >
+                                {lbl}
+                            </button>
+                        ))}
+                    </div>
                 </div>
                 <div data-scroll="" ref={list} className="od-list">
                     {!results.length && (
@@ -240,6 +268,12 @@ export function HotelMap({ zh }: { zh: boolean }) {
                                     </small>
                                     <small>
                                         <TrainFront size={12} /> {zh ? "地铁步行" : "MTR"} {h[4]} {zh ? "分钟" : "min"}
+                                        {h[9] && (
+                                            <>
+                                                {" · "}
+                                                <Coffee size={11} /> {zh ? "含早" : "Bfast"}
+                                            </>
+                                        )}
                                     </small>
                                     <b>
                                         HK${h[2]} <small>/ {zh ? "晚" : "night"}</small>
@@ -314,23 +348,85 @@ export function HotelMap({ zh }: { zh: boolean }) {
                 </div>
                 {active && (
                     <div className="od-detail">
-                        <img src={photo(active)} alt="" />
-                        <div>
-                            <strong>
-                                {title(active)} · ★ {active[3]}
-                            </strong>
-                            <p>
-                                {active[8] ? (zh ? "维港海景" : "Harbour view") : zh ? "城市景观" : "City view"} ·{" "}
-                                {zh ? "地铁步行" : "MTR"} {active[4]} {zh ? "分钟" : "min"}
-                            </p>
-                            <p>{zh ? "免费取消 · 双人房" : "Free cancellation · Double"}</p>
-                            <b>
-                                HK${active[2]} / {zh ? "晚" : "night"}
-                            </b>
+                        <div className="od-detail-top">
+                            <img src={photo(active)} alt="" />
+                            <div className="od-detail-meta">
+                                <strong>
+                                    {title(active)} · ★ {active[3]}
+                                </strong>
+                                <p>
+                                    {active[8] ? (zh ? "维港海景" : "Harbour view") : zh ? "城市景观" : "City view"} ·{" "}
+                                    {zh ? "地铁步行" : "MTR"} {active[4]} {zh ? "分钟" : "min"}
+                                    {active[9] ? (zh ? " · 含双早" : " · Breakfast") : ""}
+                                </p>
+                                <div className="od-tiers">
+                                    <button
+                                        aria-pressed={roomTier === "standard"}
+                                        onClick={() => {
+                                            setRoomTier("standard");
+                                            setConfirmed(null);
+                                        }}
+                                    >
+                                        {zh ? "标准双人房" : "Standard double"}
+                                    </button>
+                                    <button
+                                        aria-pressed={roomTier === "deluxe"}
+                                        onClick={() => {
+                                            setRoomTier("deluxe");
+                                            setConfirmed(null);
+                                        }}
+                                    >
+                                        {zh ? "高层海景房 +180" : "High-floor sea view +180"}
+                                    </button>
+                                </div>
+                            </div>
+                            <button
+                                className="od-detail-close"
+                                aria-label={zh ? "关闭详情" : "Close details"}
+                                onClick={() => select(undefined)}
+                            >
+                                <X size={16} />
+                            </button>
                         </div>
-                        <button aria-label={zh ? "关闭详情" : "Close details"} onClick={() => select(undefined)}>
-                            <X size={17} />
-                        </button>
+                        {confirmed && confirmed.hotel === active[1] ? (
+                            <div className="od-confirmed" data-confirmed="true">
+                                <CheckCircle2 size={16} />
+                                <span>
+                                    {zh
+                                        ? `模拟行程单已确认 · ${title(active)} · ${confirmed.tier === "deluxe" ? "高层海景房" : "标准双人房"} · ${confirmed.nights}晚 HK$${confirmed.total}`
+                                        : `Demo itinerary confirmed · ${title(active)} · ${confirmed.tier === "deluxe" ? "High-floor" : "Standard"} · ${confirmed.nights}N HK$${confirmed.total}`}
+                                    {confirmed.note ? (zh ? ` · 备注：${confirmed.note}` : ` · Note: ${confirmed.note}`) : ""}
+                                </span>
+                                <button onClick={() => setConfirmed(null)}>{zh ? "修改方案" : "Edit"}</button>
+                            </div>
+                        ) : (
+                            <div className="od-detail-book">
+                                <input
+                                    aria-label={zh ? "入住备注" : "Guest note"}
+                                    value={guestNote}
+                                    maxLength={50}
+                                    placeholder={zh ? "入住备注（如：尽量安排高层）" : "Guest note (e.g. High floor)"}
+                                    onChange={(e) => setGuestNote(e.target.value)}
+                                />
+                                <b>
+                                    HK${activeTotal} <small>({nights}{zh ? "晚" : "N"})</small>
+                                </b>
+                                <button
+                                    className="od-confirm-btn"
+                                    onClick={() =>
+                                        setConfirmed({
+                                            hotel: active[1],
+                                            tier: roomTier,
+                                            note: guestNote.trim(),
+                                            total: activeTotal,
+                                            nights,
+                                        })
+                                    }
+                                >
+                                    {zh ? "确认行程单" : "Confirm itinerary"}
+                                </button>
+                            </div>
+                        )}
                     </div>
                 )}
                 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">

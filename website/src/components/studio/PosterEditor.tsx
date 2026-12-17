@@ -60,6 +60,7 @@ export function PosterEditor({ zh }: { zh: boolean }) {
     const [id, select] = useState("title");
     const [zoom, setZoom] = useState(1);
     const [preview, setPreview] = useState(false);
+    const [exported, setExported] = useState(false);
     const [draft, setDraft] = useState<Layer>();
     const layers = history[index]!;
     const current = layers.find((l) => l.id === id)!;
@@ -140,7 +141,13 @@ export function PosterEditor({ zh }: { zh: boolean }) {
                 <button aria-label={zh ? "放大" : "Zoom in"} onClick={() => setZoom(Math.min(1.5, zoom + 0.1))}>
                     <Plus />
                 </button>
-                <button className="od-preview" onClick={() => setPreview(!preview)}>
+                <button
+                    className="od-preview"
+                    onClick={() => {
+                        setPreview(!preview);
+                        setExported(false);
+                    }}
+                >
                     {preview ? (zh ? "返回编辑" : "Edit") : zh ? "预览" : "Preview"}
                 </button>
             </header>
@@ -189,6 +196,18 @@ export function PosterEditor({ zh }: { zh: boolean }) {
                 </div>
             </aside>
             <div className="od-desk" data-scroll="">
+                {preview && (
+                    <div className="od-preview-bar" data-preview-bar="true">
+                        <span>{zh ? "成品预览 · 1080 × 1296 px" : "Final preview · 1080 × 1296 px"}</span>
+                        {exported ? (
+                            <b className="od-exported">{zh ? "✓ 已生成 PNG 预览" : "✓ PNG preview ready"}</b>
+                        ) : (
+                            <button className="od-export-btn" onClick={() => setExported(true)}>
+                                {zh ? "导出成品" : "Export PNG"}
+                            </button>
+                        )}
+                    </div>
+                )}
                 <div className="od-page" style={{ width: 360 * zoom, height: 432 * zoom }}>
                     <div
                         ref={art}

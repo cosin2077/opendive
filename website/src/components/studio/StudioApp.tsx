@@ -22,7 +22,11 @@ import {
     KeyRound,
     LayoutDashboard,
     MapPinned,
+    Maximize2,
+    Minimize2,
     PanelsTopLeft,
+    PanelRightClose,
+    PanelRightOpen,
     MessageSquare,
     Mic,
     MicOff,
@@ -35,6 +39,7 @@ import {
     Shield,
     Sparkles,
     Terminal,
+    Timer,
     Trash2,
     Undo2,
     Volume2,
@@ -47,7 +52,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale, SearchIndexItem } from "../../lib/docs";
 import { Navbar } from "../Navbar";
 import { WebScene, type WebDriver } from "./WebScene";
-import { sceneTools } from "./scene-tools";
+import { sceneTools, type SceneStepTiming } from "./scene-tools";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
     drawCoordinateRuler,
@@ -75,7 +80,42 @@ interface ChatMessage {
     hasAudio?: boolean;
     interrupted?: boolean;
     toolName?: string;
+    timingLabel?: string;
     isAuthError?: boolean;
+}
+
+interface TurnStepRecord {
+    step: number;
+    name: string;
+    argsLabel?: string;
+    target: string;
+    ok: boolean;
+    error?: string;
+    batched: boolean;
+    modelWaitMs: number;
+    cursorMs: number;
+    actionMs: number;
+    captureMs: number;
+    framePushMs: number;
+    execTotalMs: number;
+    elapsedSinceTurnMs: number;
+}
+
+interface TurnTimingSnapshot {
+    mode: StageMode;
+    transport: "ws" | "webrtc";
+    connectApiMs: number;
+    connectTransportMs: number;
+    connectTotalMs: number;
+    prompt: string;
+    turnStartedAt: number;
+    steps: TurnStepRecord[];
+    modelStepsMs: number;
+    execTotalMs: number;
+    actionsDoneElapsedMs: number;
+    finalReplyMs: number;
+    turnTotalMs: number;
+    completed: boolean;
 }
 
 interface WireLogItem {
@@ -205,10 +245,39 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         roiSavePct: "0",
     });
 
+    // --- Stage Layout & Focus Mode ---
+    const [focusMode, setFocusMode] = useState(false);
+    const [autoFocus, setAutoFocus] = useState(true);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
     // --- Refs ---
     const webDriver = useRef<WebDriver | null>(null);
     const [sceneVersion, resetScene] = useState(0);
     const webMode = stageMode === "hotel" || stageMode === "poster";
+    const autoFocusRef = useRef(true);
+    const pushWsFrameRef = useRef<((forceKeyframe?: boolean) => void) | null>(null);
+    const repaintWebRtcRef = useRef<(() => void) | null>(null);
+    const sessionTimingRef = useRef({
+        startedAt: 0,
+        connectApiMs: 0,
+        connectTransportMs: 0,
+        connectTotalMs: 0,
+    });
+    const turnTimingRef = useRef<{
+        active: boolean;
+        mode: StageMode;
+        transport: "ws" | "webrtc";
+        prompt: string;
+        startedAt: number;
+        lastModelWaitAt: number;
+        pendingBatch: number;
+        steps: TurnStepRecord[];
+    } | null>(null);
+    const publishTiming = useCallback((snap: TurnTimingSnapshot) => {
+        try {
+            (window as unknown as { __opendiveTiming?: TurnTimingSnapshot }).__opendiveTiming = snap;
+        } catch {}
+    }, []);
     const srcCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const outboundCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -280,6 +349,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     }, [isDarkTheme]);
 
     // Sync refs
+    useEffect(() => { autoFocusRef.current = autoFocus; }, [autoFocus]);
     useEffect(() => { maskRectRef.current = maskRect; }, [maskRect]);
     useEffect(() => { effectiveMaskRef.current = effectiveMaskEnabled; }, [effectiveMaskEnabled]);
     useEffect(() => { overlayGridRef.current = overlayGrid; }, [overlayGrid]);
@@ -311,6 +381,12 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 if (advancedOpen) {
                     e.preventDefault();
                     setAdvancedOpen(false);
+                    return;
+                }
+                if (focusMode) {
+                    e.preventDefault();
+                    setFocusMode(false);
+                    setSidebarCollapsed(false);
                 }
             }
         };
@@ -329,7 +405,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             window.removeEventListener("keydown", onKeyDown, true);
             document.removeEventListener("pointerdown", onPointerDown);
         };
-    }, [advancedOpen, keyModalOpen]);
+    }, [advancedOpen, focusMode, keyModalOpen]);
 
     // Auto-scroll ONLY inside the chat container (NEVER scroll the outer browser page!)
     useEffect(() => {
@@ -836,6 +912,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             canvasTrackRef.current = null;
             diveRef.current = null;
             meterCtxRef.current = null;
+            pushWsFrameRef.current = null;
+            repaintWebRtcRef.current = null;
+            turnTimingRef.current = null;
             activeModelMsgIdRef.current = null;
             activeUserMsgIdRef.current = null;
             sendingTurnRef.current = false;
@@ -849,6 +928,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             setAiLevel(0);
             setTelemetry((prev) => ({ ...prev, roiSavePct: "0" }));
             if (reason) {
+                setFocusMode(false);
+                setSidebarCollapsed(false);
                 pushLog("SESSION", "info", reason);
                 appendSystemMessage(reason);
             }
@@ -1002,6 +1083,50 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             const mySeq = ++connectSeqRef.current;
             setKeyInvalid(false);
             setConnState("connecting");
+            const connectStartedAt = performance.now();
+            sessionTimingRef.current = {
+                startedAt: connectStartedAt,
+                connectApiMs: 0,
+                connectTransportMs: 0,
+                connectTotalMs: 0,
+            };
+
+            const finalizeTurnTiming = () => {
+                const tt = turnTimingRef.current;
+                if (!tt || !tt.active) return;
+                tt.active = false;
+                const now = performance.now();
+                const turnTotalMs = Math.round(now - tt.startedAt);
+                const finalReplyMs = Math.max(0, Math.round(now - tt.lastModelWaitAt));
+                const modelStepsMs = tt.steps.reduce((s, st) => s + st.modelWaitMs, 0);
+                const execTotalMs = tt.steps.reduce((s, st) => s + st.execTotalMs, 0);
+                const actionsDoneElapsedMs = tt.steps.length ? tt.steps[tt.steps.length - 1]!.elapsedSinceTurnMs : 0;
+                const snap: TurnTimingSnapshot = {
+                    mode: tt.mode,
+                    transport: tt.transport,
+                    connectApiMs: sessionTimingRef.current.connectApiMs,
+                    connectTransportMs: sessionTimingRef.current.connectTransportMs,
+                    connectTotalMs: sessionTimingRef.current.connectTotalMs,
+                    prompt: tt.prompt,
+                    turnStartedAt: tt.startedAt,
+                    steps: [...tt.steps],
+                    modelStepsMs,
+                    execTotalMs,
+                    actionsDoneElapsedMs,
+                    finalReplyMs,
+                    turnTotalMs,
+                    completed: true,
+                };
+                publishTiming(snap);
+                if (tt.steps.length > 0) {
+                    const fmt = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+                    const summary = isZh
+                        ? `⏱ 完成 ${tt.steps.length} 步操作 · 页面操作完成 ${fmt(actionsDoneElapsedMs)}（推理 ${fmt(modelStepsMs)} + 执行抓帧 ${fmt(execTotalMs)}）· 含语音收尾总计 ${fmt(turnTotalMs)}`
+                        : `⏱ ${tt.steps.length} actions done in ${fmt(actionsDoneElapsedMs)} (model ${fmt(modelStepsMs)} + UI ${fmt(execTotalMs)}) · total w/ reply ${fmt(turnTotalMs)}`;
+                    appendSystemMessage(summary);
+                    pushLog("TIMING", "ok", summary);
+                }
+            };
 
             const exp = EXPERIENCES[targetMode];
             const web = targetMode === "hotel" || targetMode === "poster";
@@ -1012,13 +1137,107 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 if (!web) return executeStudioTool(name, args);
                 if (!webDriver.current || !id || seen.has(id)) return { error: "Inactive or duplicate action" };
                 seen.add(id);
+                if (turnUnlockTimerRef.current !== null) window.clearTimeout(turnUnlockTimerRef.current);
+                turnUnlockTimerRef.current = window.setTimeout(() => {
+                    sendingTurnRef.current = false;
+                    setSendingTurn(false);
+                }, 25000);
+
+                const tt = turnTimingRef.current;
+                const callArrivedAt = performance.now();
+                let batched = false;
+                let modelWaitMs = 0;
+                if (tt && tt.active) {
+                    tt.pendingBatch += 1;
+                    if (tt.pendingBatch === 1) {
+                        modelWaitMs = Math.max(0, Math.round(callArrivedAt - tt.lastModelWaitAt));
+                    } else {
+                        batched = true;
+                    }
+                }
+
                 const driver = webDriver.current;
-                const result = await driver.run(name, args);
-                if (connectSeqRef.current !== mySeq || driver !== webDriver.current) return { error: "Scene changed" };
-                const summary = "error" in result ? result.error : result.target;
-                pushLog("TOOL", "tool", name + " · " + summary);
-                setMessages(prev => [...prev, { id: "tool_" + mySeq + "_" + id, role: "tool", toolName: name, text: summary, time: nowStamp() }]);
-                return result;
+                const rawResult = await driver.run(name, args);
+                if (connectSeqRef.current !== mySeq || driver !== webDriver.current) {
+                    if (tt && tt.active) tt.pendingBatch = Math.max(0, tt.pendingBatch - 1);
+                    return { error: "Scene changed" };
+                }
+
+                const stepTiming = (rawResult as { _timing?: SceneStepTiming })._timing;
+                const wireResult: Record<string, unknown> = { ...rawResult };
+                delete wireResult._timing;
+
+                // Push updated scene frame immediately so Gemini sees post-action DOM with zero polling lag
+                const tPush0 = performance.now();
+                if (pushWsFrameRef.current) {
+                    pushWsFrameRef.current(true);
+                } else {
+                    streamRef.current?.requestKeyframe();
+                    repaintWebRtcRef.current?.();
+                }
+                const framePushMs = Math.round(performance.now() - tPush0);
+                const execTotalMs = (stepTiming?.totalMs ?? 0) + framePushMs;
+
+                const ok = !("error" in rawResult);
+                const summary = ok ? String((rawResult as { target: string }).target) : String((rawResult as { error: string }).error);
+                const fmt = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+                const timingLabel = tt && tt.active
+                    ? batched
+                        ? isZh
+                            ? `同批 · 执行 ${fmt(execTotalMs)}`
+                            : `batch · ui ${fmt(execTotalMs)}`
+                        : isZh
+                          ? `推理 ${fmt(modelWaitMs)} · 执行 ${fmt(execTotalMs)}`
+                          : `think ${fmt(modelWaitMs)} · ui ${fmt(execTotalMs)}`
+                    : undefined;
+
+                if (tt && tt.active) {
+                    tt.steps.push({
+                        step: tt.steps.length + 1,
+                        name,
+                        argsLabel: typeof args.label === "string" ? args.label : undefined,
+                        target: summary,
+                        ok,
+                        error: ok ? undefined : summary,
+                        batched,
+                        modelWaitMs,
+                        cursorMs: stepTiming?.cursorMs ?? 0,
+                        actionMs: stepTiming?.actionMs ?? 0,
+                        captureMs: stepTiming?.captureMs ?? 0,
+                        framePushMs,
+                        execTotalMs,
+                        elapsedSinceTurnMs: Math.round(performance.now() - tt.startedAt),
+                    });
+                    tt.pendingBatch = Math.max(0, tt.pendingBatch - 1);
+                    if (tt.pendingBatch === 0) {
+                        tt.lastModelWaitAt = performance.now();
+                    }
+                    const modelStepsMs = tt.steps.reduce((s, st) => s + st.modelWaitMs, 0);
+                    const totalExec = tt.steps.reduce((s, st) => s + st.execTotalMs, 0);
+                    publishTiming({
+                        mode: tt.mode,
+                        transport: tt.transport,
+                        connectApiMs: sessionTimingRef.current.connectApiMs,
+                        connectTransportMs: sessionTimingRef.current.connectTransportMs,
+                        connectTotalMs: sessionTimingRef.current.connectTotalMs,
+                        prompt: tt.prompt,
+                        turnStartedAt: tt.startedAt,
+                        steps: [...tt.steps],
+                        modelStepsMs,
+                        execTotalMs: totalExec,
+                        actionsDoneElapsedMs: tt.steps[tt.steps.length - 1]!.elapsedSinceTurnMs,
+                        finalReplyMs: 0,
+                        turnTotalMs: Math.round(performance.now() - tt.startedAt),
+                        completed: false,
+                    });
+                }
+
+                pushLog("TOOL", "tool", `${name} · ${summary}${timingLabel ? ` (${timingLabel})` : ""}`);
+                setMessages(prev => [
+                    ...prev,
+                    { id: "tool_" + mySeq + "_" + id, role: "tool", toolName: name, text: summary, timingLabel, time: nowStamp() },
+                ]);
+                return wireResult;
             };
             const sysPrompt = isZh ? exp.systemInstructionZh : exp.systemInstructionEn;
 
@@ -1029,13 +1248,15 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     model: targetModel,
                     systemInstruction: sysPrompt,
                     tools,
-                    thinkingLevel: "low",
+                    thinkingLevel: web ? "minimal" : "low",
                     speechConfig: [{ voice, language: isDuplex ? "en-US" : isZh ? "zh-CN" : "en-US" }],
                     audioConfig: { activity_handling: "start_of_activity_interrupts" },
                     mintAuthToken: true,
                 });
                 if (connectSeqRef.current !== mySeq) return;
-                pushLog("TOKEN", "ok", `auth_token minted (${session.interactionId.slice(0, 14)}…)`);
+                const apiDoneAt = performance.now();
+                sessionTimingRef.current.connectApiMs = Math.round(apiDoneAt - connectStartedAt);
+                pushLog("TOKEN", "ok", `auth_token minted (${session.interactionId.slice(0, 14)}…, ${sessionTimingRef.current.connectApiMs}ms)`);
 
                 if (targetTransport === "webrtc") {
                     const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
@@ -1066,6 +1287,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         outCtx.fillStyle = webrtcTick ? "rgba(1,1,1,0.02)" : "rgba(254,254,254,0.02)";
                         outCtx.fillRect(STAGE_W - 2, STAGE_H - 2, 2, 2);
                     };
+                    repaintWebRtcRef.current = repaintOutboundForWebRtc;
 
                     const decodeDcPayload = async (raw: unknown): Promise<LiveInteractionEvent | null> => {
                         let txt: string;
@@ -1141,6 +1363,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 setSendingTurn(false);
                                 setDuplexPhase("listening");
                                 scheduleSubtitleFade(5200);
+                                finalizeTurnTiming();
+                                if (turnUnlockTimerRef.current !== null) {
+                                    window.clearTimeout(turnUnlockTimerRef.current);
+                                    turnUnlockTimerRef.current = null;
+                                }
                             } else if (msg.event_type === "error") {
                                 sendingTurnRef.current = false;
                                 setSendingTurn(false);
@@ -1161,6 +1388,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     pc.onconnectionstatechange = () => {
                         if (connectSeqRef.current !== mySeq) return;
                         if (pc.connectionState === "connected") {
+                            const connectedAt = performance.now();
+                            sessionTimingRef.current.connectTransportMs = Math.round(connectedAt - apiDoneAt);
+                            sessionTimingRef.current.connectTotalMs = Math.round(connectedAt - connectStartedAt);
                             streamRef.current?.requestKeyframe();
                             repaintOutboundForWebRtc();
                             if (webrtcVideoPumpRef.current !== null) window.clearInterval(webrtcVideoPumpRef.current);
@@ -1170,6 +1400,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             setMessages((prev) => prev.filter((m) => !(m.role === "error" && m.isAuthError)));
                             setConnState("connected");
                             setDuplexPhase("listening");
+                            if (web && autoFocusRef.current) setFocusMode(true);
                             appendSystemMessage(
                                 isDuplex
                                     ? isZh
@@ -1292,6 +1523,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 setDuplexPhase("listening");
                                 setAiLevel(0);
                                 scheduleSubtitleFade(5200);
+                                finalizeTurnTiming();
                                 if (turnUnlockTimerRef.current !== null) {
                                     window.clearTimeout(turnUnlockTimerRef.current);
                                     turnUnlockTimerRef.current = null;
@@ -1309,9 +1541,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         dive.close();
                         return;
                     }
+                    const connectedAt = performance.now();
+                    sessionTimingRef.current.connectTransportMs = Math.round(connectedAt - apiDoneAt);
+                    sessionTimingRef.current.connectTotalMs = Math.round(connectedAt - connectStartedAt);
                     setMessages((prev) => prev.filter((m) => !(m.role === "error" && m.isAuthError)));
                     setConnState("connected");
                     setDuplexPhase("listening");
+                    if (web && autoFocusRef.current) setFocusMode(true);
                     appendSystemMessage(
                         isDuplex
                             ? isZh
@@ -1330,6 +1566,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         const img = srcCtx.getImageData(0, 0, STAGE_W, STAGE_H);
                         diveRef.current.stream.push({ width: STAGE_W, height: STAGE_H, rgba: img.data }, performance.now());
                     };
+                    pushWsFrameRef.current = pushFrame;
                     pushFrame(true);
                     window.setTimeout(() => {
                         if (connectSeqRef.current === mySeq) pushFrame(true);
@@ -1366,6 +1603,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             markModelAudioReceived,
             model,
             playPcm24kBase64,
+            publishTiming,
             pushLog,
             scheduleSubtitleFade,
             stopLiveSession,
@@ -1436,6 +1674,33 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
             activeModelMsgIdRef.current = null;
             activeUserMsgIdRef.current = null;
+            const turnNow = performance.now();
+            turnTimingRef.current = {
+                active: true,
+                mode: stageModeRef.current,
+                transport,
+                prompt: msg,
+                startedAt: turnNow,
+                lastModelWaitAt: turnNow,
+                pendingBatch: 0,
+                steps: [],
+            };
+            publishTiming({
+                mode: stageModeRef.current,
+                transport,
+                connectApiMs: sessionTimingRef.current.connectApiMs,
+                connectTransportMs: sessionTimingRef.current.connectTransportMs,
+                connectTotalMs: sessionTimingRef.current.connectTotalMs,
+                prompt: msg,
+                turnStartedAt: turnNow,
+                steps: [],
+                modelStepsMs: 0,
+                execTotalMs: 0,
+                actionsDoneElapsedMs: 0,
+                finalReplyMs: 0,
+                turnTotalMs: 0,
+                completed: false,
+            });
             setMessages((prev) => [
                 ...prev,
                 { id: `u_${Date.now()}_${Math.random()}`, role: "user", text: msg, time: nowStamp() },
@@ -1453,10 +1718,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         diveRef.current.stream.push({ width: STAGE_W, height: STAGE_H, rgba: img.data }, performance.now());
                     }
                     pushLog("SEND", "info", `Paired frame + "${msg.slice(0, 40)}"`);
+                    if (turnUnlockTimerRef.current !== null) window.clearTimeout(turnUnlockTimerRef.current);
                     turnUnlockTimerRef.current = window.setTimeout(() => {
                         sendingTurnRef.current = false;
                         setSendingTurn(false);
-                    }, 9000);
+                    }, 25000);
                 } else if (dcRef.current && dcRef.current.readyState === "open") {
                     const outCanvas = outboundCanvasRef.current;
                     const outCtx = outCanvas?.getContext("2d");
@@ -1479,10 +1745,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     setSendingTurn(true);
                     dcRef.current.send(JSON.stringify({ event_type: "input", content: contentParts }));
                     pushLog("SEND", "info", `WebRTC paired frame + "${msg.slice(0, 40)}"`);
+                    if (turnUnlockTimerRef.current !== null) window.clearTimeout(turnUnlockTimerRef.current);
                     turnUnlockTimerRef.current = window.setTimeout(() => {
                         sendingTurnRef.current = false;
                         setSendingTurn(false);
-                    }, 9000);
+                    }, 25000);
                 }
             } catch (err) {
                 sendingTurnRef.current = false;
@@ -1491,7 +1758,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             }
             if (!overrideText) setTextInput("");
         },
-        [connState, model, pushLog, textInput],
+        [connState, model, publishTiming, pushLog, textInput, transport],
     );
 
     // --- Pointer Drawing & Draggable Privacy Mask (prevents page text selection!) ---
@@ -1585,137 +1852,230 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const quickTexts = isZh ? exp.quickTextsZh : exp.quickTextsEn;
 
     return (
-        <div className="min-h-screen bg-[#fcfcfd] text-[#0f1115] dark:bg-[#08090a] dark:text-[#f7f8f8]">
-            <Navbar locale={locale} currentPath={currentPath} searchIndex={searchIndex} />
+        <div
+            className={
+                focusMode
+                    ? "min-h-screen bg-[#0c0e14] text-[#f4f6fb] transition-colors duration-200"
+                    : "min-h-screen bg-[#fcfcfd] text-[#0f1115] transition-colors duration-200 dark:bg-[#08090a] dark:text-[#f7f8f8]"
+            }
+        >
+            {!focusMode && <Navbar locale={locale} currentPath={currentPath} searchIndex={searchIndex} />}
 
-            {/* Compact Single-Row Linear Studio Control Bar (relative z-30 keeps Settings popover cleanly above Stage!) */}
-            <div className="relative z-30 border-b border-slate-900/[0.08] bg-white/85 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#0c0d10]/85">
-                <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
-                    {/* Left: Human-Language Model Switcher + Settings Popover */}
-                    <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:flex-wrap">
-                        <div className="inline-flex rounded-lg border border-slate-900/10 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
-                            <button
-                                type="button"
-                                disabled={connState !== "idle"}
-                                title={
-                                    isZh
-                                        ? "支持中/英文语音对话、打字提问与实时画布工具调用（推荐日常体验）"
-                                        : "Voice + text + tool calling in 70+ languages (recommended)"
-                                }
-                                onClick={() => handleSelectModel(GEMINI_LIVE_1_MODEL)}
-                                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
-                                    !isDuplex
-                                        ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
-                                        : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
-                                }`}
-                            >
-                                <span>{isZh ? "语音 + 打字（推荐）" : "Voice + Text"}</span>
-                                <span className="ml-1.5 hidden font-mono text-[10px] text-emerald-600 dark:text-emerald-400 sm:inline">
-                                    live-1
-                                </span>
-                            </button>
-                            <button
-                                type="button"
-                                disabled={connState !== "idle"}
-                                title={
-                                    isZh
-                                        ? "原生全双工音视频流：直接开口说话、随时插嘴打断（纯语音，英文效果最佳）"
-                                        : "Native full-duplex voice barge-in & continuous vision (voice-only)"
-                                }
-                                onClick={() => handleSelectModel(GEMINI_LIVE_DUPLEX_1_MODEL)}
-                                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
-                                    isDuplex
-                                        ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
-                                        : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
-                                }`}
-                            >
-                                <span>{isZh ? "全双工抢话（纯语音）" : "Full-Duplex Barge-In"}</span>
-                                <span className="ml-1.5 hidden font-mono text-[10px] text-indigo-600 dark:text-[#a5b4fc] sm:inline">
-                                    duplex-1
-                                </span>
-                            </button>
+            {/* Top Control Bar: Ultra-compact single strip in Focus Mode; standard Linear bar in normal mode */}
+            <div
+                className={
+                    focusMode
+                        ? "relative z-30 border-b border-white/[0.08] bg-[#11131b]/95 backdrop-blur-md"
+                        : "relative z-30 border-b border-slate-900/[0.08] bg-white/85 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#0c0d10]/85"
+                }
+            >
+                <div
+                    className={`mx-auto flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 ${
+                        focusMode ? "max-w-[1920px] py-1.5" : "max-w-[1680px] py-2"
+                    }`}
+                >
+                    {/* Left: In Focus Mode show compact Scene Tabs; in Normal Mode show Model Switcher + Settings */}
+                    {focusMode ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                            {(
+                                [
+                                    { id: "hotel" as StageMode, icon: MapPinned },
+                                    { id: "poster" as StageMode, icon: PanelsTopLeft },
+                                    { id: "sketch" as StageMode, icon: PenTool },
+                                    { id: "dashboard" as StageMode, icon: LayoutDashboard },
+                                    { id: "screen" as StageMode, icon: Monitor },
+                                    { id: "camera" as StageMode, icon: Camera },
+                                ] as const
+                            ).map(({ id, icon: Icon }) => {
+                                const cfg = EXPERIENCES[id];
+                                const active = stageMode === id;
+                                return (
+                                    <button
+                                        key={id}
+                                        type="button"
+                                        onClick={() => switchStageMode(id)}
+                                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                            active
+                                                ? "border-indigo-400/50 bg-indigo-500/25 text-white"
+                                                : "border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.09] hover:text-white"
+                                        }`}
+                                    >
+                                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                                        <span>{isZh ? cfg.labelZh : cfg.labelEn}</span>
+                                    </button>
+                                );
+                            })}
                         </div>
+                    ) : (
+                        <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:flex-wrap">
+                            <div className="inline-flex rounded-lg border border-slate-900/10 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
+                                <button
+                                    type="button"
+                                    disabled={connState !== "idle"}
+                                    title={
+                                        isZh
+                                            ? "支持中/英文语音对话、打字提问与实时画布工具调用（推荐日常体验）"
+                                            : "Voice + text + tool calling in 70+ languages (recommended)"
+                                    }
+                                    onClick={() => handleSelectModel(GEMINI_LIVE_1_MODEL)}
+                                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
+                                        !isDuplex
+                                            ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
+                                            : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
+                                    }`}
+                                >
+                                    <span>{isZh ? "语音 + 打字（推荐）" : "Voice + Text"}</span>
+                                    <span className="ml-1.5 hidden font-mono text-[10px] text-emerald-600 dark:text-emerald-400 sm:inline">
+                                        live-1
+                                    </span>
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={connState !== "idle"}
+                                    title={
+                                        isZh
+                                            ? "原生全双工音视频流：直接开口说话、随时插嘴打断（纯语音，英文效果最佳）"
+                                            : "Native full-duplex voice barge-in & continuous vision (voice-only)"
+                                    }
+                                    onClick={() => handleSelectModel(GEMINI_LIVE_DUPLEX_1_MODEL)}
+                                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
+                                        isDuplex
+                                            ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
+                                            : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
+                                    }`}
+                                >
+                                    <span>{isZh ? "全双工抢话（纯语音）" : "Full-Duplex Barge-In"}</span>
+                                    <span className="ml-1.5 hidden font-mono text-[10px] text-indigo-600 dark:text-[#a5b4fc] sm:inline">
+                                        duplex-1
+                                    </span>
+                                </button>
+                            </div>
 
-                        {/* Settings Popover (anchored right-0 on mobile so it NEVER overflows 390px!) */}
-                        <div ref={advancedPopoverRef} className="relative">
+                            {/* Settings Popover (anchored right-0 on mobile so it NEVER overflows 390px!) */}
+                            <div ref={advancedPopoverRef} className="relative">
+                                <button
+                                    type="button"
+                                    onClick={() => setAdvancedOpen((v) => !v)}
+                                    aria-expanded={advancedOpen}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2.5 py-1 text-[12px] text-slate-600 transition hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
+                                >
+                                    <Settings2 className="h-3.5 w-3.5" />
+                                    <span className="hidden sm:inline">{isZh ? "音色/传输" : "Settings"}</span>
+                                    <ChevronDown className="h-3 w-3" />
+                                </button>
+                                {advancedOpen && (
+                                    <div className="absolute right-0 top-9 z-50 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 shadow-xl dark:border-white/15 dark:bg-[#12141a] sm:left-0 sm:right-auto">
+                                        <div>
+                                            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
+                                                {isZh ? "AI 语音音色" : "Gemini Voice"}
+                                            </label>
+                                            <select
+                                                disabled={connState !== "idle"}
+                                                value={voice}
+                                                onChange={(e) => setVoice(e.target.value)}
+                                                className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 font-mono text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
+                                            >
+                                                {["Puck", "Aoede", "Charon", "Kore", "Fenrir"].map((v) => (
+                                                    <option key={v} value={v}>{v}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
+                                                {isZh ? "底层传输通道（默认推荐 WebRTC）" : "Transport (WebRTC Recommended)"}
+                                            </label>
+                                            <select
+                                                disabled={connState !== "idle"}
+                                                value={transport}
+                                                onChange={(e) => setTransport(e.target.value as "ws" | "webrtc")}
+                                                className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
+                                            >
+                                                <option value="webrtc">
+                                                    {isZh ? "WebRTC（原生全双工音视频）" : "WebRTC (Native Full-Duplex)"}
+                                                </option>
+                                                <option value="ws">
+                                                    {isZh ? "WebSocket（备选兼容通道）" : "WebSocket (Fallback Transport)"}
+                                                </option>
+                                            </select>
+                                        </div>
+                                        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
+                                            <input
+                                                type="checkbox"
+                                                checked={autoFocus}
+                                                onChange={(e) => setAutoFocus(e.target.checked)}
+                                                className="accent-indigo-600"
+                                            />
+                                            <span>{isZh ? "运行网页示例时自动隐藏背景进入专注大屏" : "Auto-hide background in Focus mode when Live"}</span>
+                                        </label>
+                                        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
+                                            <input
+                                                type="checkbox"
+                                                checked={showSubtitles}
+                                                onChange={(e) => setShowSubtitles(e.target.checked)}
+                                                className="accent-indigo-600"
+                                            />
+                                            <span>{isZh ? "画布底部显示实时自动淡出字幕" : "Show auto-fading video captions"}</span>
+                                        </label>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Right: Focus Controls + Compact Folded Key Pill + Timer + Start/Disconnect CTA */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {focusMode && (
                             <button
                                 type="button"
-                                onClick={() => setAdvancedOpen((v) => !v)}
-                                aria-expanded={advancedOpen}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2.5 py-1 text-[12px] text-slate-600 transition hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
+                                onClick={() => setSidebarCollapsed((v) => !v)}
+                                title={sidebarCollapsed ? (isZh ? "展开右侧对话栏" : "Show chat panel") : isZh ? "收起右侧对话栏，演示屏全宽" : "Collapse chat for full-width stage"}
+                                className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2 py-1 text-[11.5px] font-medium text-slate-200 transition hover:bg-white/[0.12]"
                             >
-                                <Settings2 className="h-3.5 w-3.5" />
-                                <span className="hidden sm:inline">{isZh ? "音色/传输" : "Settings"}</span>
-                                <ChevronDown className="h-3 w-3" />
+                                {sidebarCollapsed ? <PanelRightOpen className="h-3.5 w-3.5" /> : <PanelRightClose className="h-3.5 w-3.5" />}
+                                <span className="hidden md:inline">{sidebarCollapsed ? (isZh ? "展开对话" : "Chat") : (isZh ? "收起对话" : "Hide chat")}</span>
                             </button>
-                            {advancedOpen && (
-                                <div className="absolute right-0 top-9 z-50 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 shadow-xl dark:border-white/15 dark:bg-[#12141a] sm:left-0 sm:right-auto">
-                                    <div>
-                                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
-                                            {isZh ? "AI 语音音色" : "Gemini Voice"}
-                                        </label>
-                                        <select
-                                            disabled={connState !== "idle"}
-                                            value={voice}
-                                            onChange={(e) => setVoice(e.target.value)}
-                                            className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 font-mono text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
-                                        >
-                                            {["Puck", "Aoede", "Charon", "Kore", "Fenrir"].map((v) => (
-                                                <option key={v} value={v}>{v}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
-                                            {isZh ? "底层传输通道（默认推荐 WebRTC）" : "Transport (WebRTC Recommended)"}
-                                        </label>
-                                        <select
-                                            disabled={connState !== "idle"}
-                                            value={transport}
-                                            onChange={(e) => setTransport(e.target.value as "ws" | "webrtc")}
-                                            className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
-                                        >
-                                            <option value="webrtc">
-                                                {isZh ? "WebRTC（原生全双工音视频）" : "WebRTC (Native Full-Duplex)"}
-                                            </option>
-                                            <option value="ws">
-                                                {isZh ? "WebSocket（备选兼容通道）" : "WebSocket (Fallback Transport)"}
-                                            </option>
-                                        </select>
-                                    </div>
-                                    <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
-                                        <input
-                                            type="checkbox"
-                                            checked={showSubtitles}
-                                            onChange={(e) => setShowSubtitles(e.target.checked)}
-                                            className="accent-indigo-600"
-                                        />
-                                        <span>{isZh ? "画布底部显示实时自动淡出字幕" : "Show auto-fading video captions"}</span>
-                                    </label>
-                                </div>
-                            )}
-                        </div>
-                    </div>
+                        )}
 
-                    {/* Right: Key Status Pill + Timer + Start/Disconnect CTA */}
-                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setFocusMode((v) => {
+                                    if (v) setSidebarCollapsed(false);
+                                    return !v;
+                                });
+                            }}
+                            title={focusMode ? (isZh ? "退出专注大屏 (Esc)" : "Exit Focus mode (Esc)") : isZh ? "隐藏无关背景，放大演示屏幕" : "Hide background & enlarge stage"}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition ${
+                                focusMode
+                                    ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30"
+                                    : "border-slate-900/10 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#cbd5e1] dark:hover:text-white"
+                            }`}
+                        >
+                            {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                            <span>{focusMode ? (isZh ? "退出专注" : "Exit Focus") : isZh ? "专注大屏" : "Focus"}</span>
+                        </button>
+
                         <button
                             type="button"
                             onClick={() => {
                                 setKeyDraft(apiKey);
                                 setKeyModalOpen(true);
                             }}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition ${
+                            title={
                                 keyInvalid
-                                    ? "border-rose-500/45 bg-rose-500/12 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300"
+                                    ? isZh
+                                        ? "Key 无效 · 点击修改"
+                                        : "Invalid Key · Fix"
                                     : apiKey
-                                      ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
-                                      : "border-slate-900/12 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/12 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
-                            }`}
-                        >
-                            {keyInvalid ? <AlertCircle className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
-                            <span>
-                                {keyInvalid
+                                      ? isZh
+                                          ? "Gemini API Key 已就绪 · 点击修改"
+                                          : "Gemini API Key Ready · Click to edit"
+                                      : isZh
+                                        ? "填入 Gemini Key"
+                                        : "Set Gemini Key"
+                            }
+                            aria-label={
+                                keyInvalid
                                     ? isZh
                                         ? "Key 无效 · 点击修改"
                                         : "Invalid Key · Fix"
@@ -1725,12 +2085,44 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                           : "Key Ready"
                                       : isZh
                                         ? "填入 Gemini Key"
-                                        : "Set Gemini Key"}
-                            </span>
+                                        : "Set Gemini Key"
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition ${
+                                keyInvalid
+                                    ? "border-rose-500/45 bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                                    : apiKey
+                                      ? focusMode
+                                          ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                          : "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                                      : focusMode
+                                        ? "border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]"
+                                        : "border-slate-900/12 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/12 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
+                            }`}
+                        >
+                            {keyInvalid ? <AlertCircle className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
+                            {apiKey && !keyInvalid ? (
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            ) : (
+                                <span>
+                                    {keyInvalid
+                                        ? isZh
+                                            ? "Key 无效"
+                                            : "Invalid Key"
+                                        : isZh
+                                          ? "填入 Key"
+                                          : "Set Key"}
+                                </span>
+                            )}
                         </button>
 
                         {connState === "connected" && (
-                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1 font-mono text-[11.5px] text-emerald-700 dark:text-emerald-300">
+                            <span
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] ${
+                                    focusMode
+                                        ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
+                                        : "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:text-emerald-300"
+                                }`}
+                            >
                                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
                                 {formatClock(elapsedSec)}
                             </span>
@@ -1740,7 +2132,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             <button
                                 type="button"
                                 onClick={() => void startLiveSession()}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1 text-[12.5px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1 text-[12px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
                             >
                                 <Radio className="h-3.5 w-3.5" />
                                 <span>{isZh ? "开始实时对话" : "Start Live"}</span>
@@ -1755,7 +2147,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             : `Session ended (${model === GEMINI_LIVE_DUPLEX_1_MODEL ? "duplex-1" : "live-1"} · ${nowStamp()}).`,
                                     )
                                 }
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/12 px-3 py-1 text-[12.5px] font-medium text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition ${
+                                    focusMode
+                                        ? "border-rose-400/40 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                                        : "border-rose-500/35 bg-rose-500/12 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                                }`}
                             >
                                 <PhoneOff className="h-3.5 w-3.5" />
                                 <span>
@@ -1773,72 +2169,92 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 </div>
             </div>
 
-            {/* Main Split Workspace — Exact column parity at 1440×900 & 100% above-the-fold at 1280×720! */}
-            <main className="mx-auto grid max-w-[1400px] grid-cols-1 items-stretch gap-4 px-4 py-2.5 sm:px-6 lg:grid-cols-[minmax(0,1.42fr)_minmax(370px,1fr)] lg:py-3">
+            {/* Main Split Workspace — Generous stage width for interactive web scenes + full theater Focus Mode */}
+            <main
+                className={`mx-auto grid grid-cols-1 items-stretch gap-3.5 ${
+                    focusMode
+                        ? sidebarCollapsed
+                            ? "max-w-[1920px] px-4 py-2.5 lg:grid-cols-1"
+                            : "max-w-[1920px] px-3 py-2.5 sm:px-4 lg:grid-cols-[minmax(0,2.35fr)_minmax(320px,360px)]"
+                        : webMode
+                          ? "max-w-[1680px] px-4 py-2.5 sm:px-5 lg:grid-cols-[minmax(0,1.92fr)_minmax(340px,380px)] lg:py-3"
+                          : "max-w-[1520px] px-4 py-2.5 sm:px-6 lg:grid-cols-[minmax(0,1.52fr)_minmax(360px,420px)] lg:py-3"
+                }`}
+            >
                 {/* LEFT COLUMN: Interactive Visual Stage */}
-                <div className="flex select-none flex-col gap-2.5">
-                    {/* Scene Switcher Tabs */}
-                    <div className="grid grid-cols-3 gap-1.5 xl:grid-cols-6">
-                        {(
-                            [
-                                { id: "sketch" as StageMode, icon: PenTool },
-                                { id: "hotel" as StageMode, icon: MapPinned },
-                                { id: "poster" as StageMode, icon: PanelsTopLeft },
-                                { id: "dashboard" as StageMode, icon: LayoutDashboard },
-                                { id: "screen" as StageMode, icon: Monitor },
-                                { id: "camera" as StageMode, icon: Camera },
-                            ] as const
-                        ).map(({ id, icon: Icon }) => {
-                            const cfg = EXPERIENCES[id];
-                            const active = stageMode === id;
-                            return (
-                                <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => switchStageMode(id)}
-                                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition ${
-                                        active
-                                            ? "border-indigo-500/35 bg-indigo-500/[0.09] text-indigo-700 shadow-2xs dark:border-[#818cf8]/40 dark:bg-[#5e6ad2]/20 dark:text-white"
-                                            : "border-slate-900/10 bg-white text-slate-600 hover:border-slate-900/20 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
-                                    }`}
-                                >
-                                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="truncate">{isZh ? cfg.labelZh : cfg.labelEn}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    {/* Fixed-Height Single-Line Scene Info + Telemetry Strip on Desktop (ZERO CLS), 2-line readable on mobile */}
-                    <div className="flex min-h-9 items-center justify-between gap-2 overflow-hidden rounded-xl border border-slate-900/[0.07] bg-white px-3 py-1.5 text-[12px] text-slate-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-[#a1a7b3] sm:h-9 sm:py-0">
-                        <span className="min-w-0 line-clamp-2 sm:line-clamp-1 sm:truncate">{isZh ? exp.shortDescZh : exp.shortDescEn}</span>
-                        <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
-                            <span
-                                title={isZh ? "OpenDive 单帧 RGB 色度差分耗时" : "OpenDive per-frame chromatic diff latency"}
-                                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1]"
-                            >
-                                <Activity className="h-3 w-3 text-emerald-500" />
-                                {telemetry.diffMs}ms
-                            </span>
-                            <span
-                                title={isZh ? "静止与冗余帧跳过比例（节省视觉流量）" : "Redundant frames skipped locally"}
-                                className="hidden rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1] sm:inline-block"
-                            >
-                                {isZh ? `跳帧 ${telemetry.skipPct}%` : `skip ${telemetry.skipPct}%`}
-                            </span>
-                            {Number(telemetry.roiSavePct) > 0 && (
-                                <span
-                                    title={isZh ? "局部 ROI 区域裁剪节省的像素比例" : "Pixels saved by ROI crop"}
-                                    className="hidden rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300 md:inline-block"
-                                >
-                                    ROI -{telemetry.roiSavePct}%
-                                </span>
-                            )}
+                <div className="flex select-none flex-col justify-center gap-2">
+                    {/* Scene Switcher Tabs (hidden in Focus Mode since compact tabs are in the top strip) */}
+                    {!focusMode && (
+                        <div className="grid grid-cols-3 gap-1.5 xl:grid-cols-6">
+                            {(
+                                [
+                                    { id: "sketch" as StageMode, icon: PenTool },
+                                    { id: "hotel" as StageMode, icon: MapPinned },
+                                    { id: "poster" as StageMode, icon: PanelsTopLeft },
+                                    { id: "dashboard" as StageMode, icon: LayoutDashboard },
+                                    { id: "screen" as StageMode, icon: Monitor },
+                                    { id: "camera" as StageMode, icon: Camera },
+                                ] as const
+                            ).map(({ id, icon: Icon }) => {
+                                const cfg = EXPERIENCES[id];
+                                const active = stageMode === id;
+                                return (
+                                    <button
+                                        key={id}
+                                        type="button"
+                                        onClick={() => switchStageMode(id)}
+                                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition ${
+                                            active
+                                                ? "border-indigo-500/35 bg-indigo-500/[0.09] text-indigo-700 shadow-2xs dark:border-[#818cf8]/40 dark:bg-[#5e6ad2]/20 dark:text-white"
+                                                : "border-slate-900/10 bg-white text-slate-600 hover:border-slate-900/20 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
+                                        }`}
+                                    >
+                                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                                        <span className="truncate">{isZh ? cfg.labelZh : cfg.labelEn}</span>
+                                    </button>
+                                );
+                            })}
                         </div>
-                    </div>
+                    )}
+
+                    {/* Fixed-Height Single-Line Scene Info + Telemetry Strip (hidden in Focus Mode) */}
+                    {!focusMode && (
+                        <div className="flex min-h-9 items-center justify-between gap-2 overflow-hidden rounded-xl border border-slate-900/[0.07] bg-white px-3 py-1.5 text-[12px] text-slate-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-[#a1a7b3] sm:h-9 sm:py-0">
+                            <span className="min-w-0 line-clamp-2 sm:line-clamp-1 sm:truncate">{isZh ? exp.shortDescZh : exp.shortDescEn}</span>
+                            <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
+                                <span
+                                    title={isZh ? "OpenDive 单帧 RGB 色度差分耗时" : "OpenDive per-frame chromatic diff latency"}
+                                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1]"
+                                >
+                                    <Activity className="h-3 w-3 text-emerald-500" />
+                                    {telemetry.diffMs}ms
+                                </span>
+                                <span
+                                    title={isZh ? "静止与冗余帧跳过比例（节省视觉流量）" : "Redundant frames skipped locally"}
+                                    className="hidden rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1] sm:inline-block"
+                                >
+                                    {isZh ? `跳帧 ${telemetry.skipPct}%` : `skip ${telemetry.skipPct}%`}
+                                </span>
+                                {Number(telemetry.roiSavePct) > 0 && (
+                                    <span
+                                        title={isZh ? "局部 ROI 区域裁剪节省的像素比例" : "Pixels saved by ROI crop"}
+                                        className="hidden rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300 md:inline-block"
+                                    >
+                                        ROI -{telemetry.roiSavePct}%
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     {/* Visual Stage Container */}
-                    <div className="linear-card relative overflow-hidden rounded-2xl">
+                    <div
+                        className={`relative overflow-hidden rounded-2xl ${
+                            focusMode
+                                ? "mx-auto w-full max-w-[calc((100vh-116px)*16/9)] border border-white/12 bg-[#141722] shadow-2xl shadow-black/50"
+                                : "linear-card"
+                        }`}
+                    >
                         <canvas ref={srcCanvasRef} width={STAGE_W} height={STAGE_H} className="hidden" />
                         <canvas ref={outboundCanvasRef} width={STAGE_W} height={STAGE_H} className="hidden" />
                         <audio ref={audioElRef} autoPlay playsInline className="hidden" />
@@ -1906,9 +2322,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 </div>
                             )}
 
-                            {/* Auto-Fading Single-Line Live Caption Overlay (never blocks mask permanently!) */}
+                            {/* Auto-Fading Single-Line Live Caption Overlay (skip floating overlay in webMode so bottom page controls stay 100% unobstructed!) */}
                             <AnimatePresence>
-                                {showSubtitles && liveSubtitle && (
+                                {showSubtitles && liveSubtitle && !webMode && (
                                     <motion.div
                                         initial={{ opacity: 0, y: 6 }}
                                         animate={{ opacity: 1, y: 0 }}
@@ -1932,8 +2348,14 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             </AnimatePresence>
                         </div>
 
-                        {/* Crisp Single-Row Stage Toolbar (fits on 1 row at 1280px!) */}
-                        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-900/[0.08] bg-slate-50/80 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                        {/* Crisp Single-Row Stage Toolbar */}
+                        <div
+                            className={`flex flex-wrap items-center justify-between gap-1.5 border-t px-3 py-1.5 ${
+                                focusMode
+                                    ? "border-white/[0.08] bg-[#141722] text-slate-200"
+                                    : "border-slate-900/[0.08] bg-slate-50/80 dark:border-white/[0.08] dark:bg-white/[0.02]"
+                            }`}
+                        >
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {stageMode === "sketch" && (
                                     <>
@@ -2062,8 +2484,37 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 )}
                             </div>
 
-                            {webMode && <button className="rounded-md border px-3 py-1 text-xs" type="button"
-                                onClick={() => resetScene(v => v + 1)}>{isZh ? "重置示例" : "Reset example"}</button>}
+                            {webMode && (
+                                <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                                    <div className="min-w-0 truncate text-[11.5px]">
+                                        {showSubtitles && liveSubtitle ? (
+                                            <span className="inline-flex max-w-full items-center gap-1.5">
+                                                <span className="shrink-0 rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase text-indigo-600 dark:text-indigo-300">
+                                                    {liveSubtitle.source === "user" ? (isZh ? "你" : "YOU") : "GEMINI"}
+                                                </span>
+                                                <span className={focusMode ? "truncate text-slate-200" : "truncate text-slate-700 dark:text-slate-200"}>
+                                                    {liveSubtitle.text}
+                                                </span>
+                                            </span>
+                                        ) : (
+                                            <span className={focusMode ? "font-mono text-[10.5px] text-slate-400" : "font-mono text-[10.5px] text-slate-500 dark:text-slate-400"}>
+                                                {telemetry.diffMs}ms · {isZh ? `跳帧 ${telemetry.skipPct}%` : `skip ${telemetry.skipPct}%`}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <button
+                                        className={`shrink-0 rounded-md border px-3 py-1 text-xs font-medium transition ${
+                                            focusMode
+                                                ? "border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]"
+                                                : "border-slate-900/12 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:bg-white/[0.04] dark:text-slate-200"
+                                        }`}
+                                        type="button"
+                                        onClick={() => resetScene(v => v + 1)}
+                                    >
+                                        {isZh ? "重置示例" : "Reset example"}
+                                    </button>
+                                </div>
+                            )}
                             <div className={webMode ? "hidden" : "flex items-center gap-1"}>
                                 <button
                                     type="button"
@@ -2107,28 +2558,41 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         </div>
                     </div>
 
-                    {/* Compact 3-Step Tip Strip (aligned cleanly with bottom of right panel!) */}
-                    <div className="rounded-xl border border-slate-900/[0.07] bg-white px-3.5 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
-                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-900 dark:text-white">
-                            <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-                            <span>{isZh ? `「${exp.labelZh}」推荐玩法` : `Try in ${exp.labelEn}`}</span>
+                    {/* Compact 3-Step Tip Strip (hidden in Focus Mode to maximize demo screen height!) */}
+                    {!focusMode && (
+                        <div className="rounded-xl border border-slate-900/[0.07] bg-white px-3.5 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
+                            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-900 dark:text-white">
+                                <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                                <span>{isZh ? `「${exp.labelZh}」推荐玩法` : `Try in ${exp.labelEn}`}</span>
+                            </div>
+                            <div className="mt-1.5 grid grid-cols-1 gap-1.5 text-[11.5px] text-slate-600 dark:text-[#cbd5e1] sm:grid-cols-3">
+                                {getLocalizedSteps(stageMode, locale).map((tip, idx) => (
+                                    <div key={tip} className="flex items-start gap-1.5 rounded-lg bg-slate-50/90 px-2 py-1.5 dark:bg-white/[0.03]">
+                                        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 font-mono text-[10px] font-semibold text-indigo-700 dark:text-[#a5b4fc]">
+                                            {idx + 1}
+                                        </span>
+                                        <span className="leading-snug">{tip}</span>
+                                    </div>
+                                ))}
+                            </div>
                         </div>
-                        <div className="mt-1.5 grid grid-cols-1 gap-1.5 text-[11.5px] text-slate-600 dark:text-[#cbd5e1] sm:grid-cols-3">
-                            {getLocalizedSteps(stageMode, locale).map((tip, idx) => (
-                                <div key={tip} className="flex items-start gap-1.5 rounded-lg bg-slate-50/90 px-2 py-1.5 dark:bg-white/[0.03]">
-                                    <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 font-mono text-[10px] font-semibold text-indigo-700 dark:text-[#a5b4fc]">
-                                        {idx + 1}
-                                    </span>
-                                    <span className="leading-snug">{tip}</span>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
+                    )}
                 </div>
 
-                {/* RIGHT COLUMN: Stretches to exact height of Left Stage on lg+ with zero page overflow */}
-                <div className="relative h-[540px] lg:h-auto lg:min-h-[560px]">
-                <div className="linear-card flex h-full flex-col overflow-hidden rounded-2xl lg:absolute lg:inset-0">
+                {/* RIGHT COLUMN: Stretches to exact height of Left Stage on lg+; collapsible in Focus Mode */}
+                {!(focusMode && sidebarCollapsed) && (
+                <div
+                    className={`relative ${
+                        focusMode ? "h-[520px] lg:h-[calc(100vh-76px)]" : "h-[540px] lg:h-auto lg:min-h-[560px]"
+                    }`}
+                >
+                <div
+                    className={`flex h-full flex-col overflow-hidden rounded-2xl lg:absolute lg:inset-0 ${
+                        focusMode
+                            ? "border border-white/10 bg-white text-[#0f1115] shadow-2xl dark:bg-[#11131b] dark:text-[#f7f8f8]"
+                            : "linear-card"
+                    }`}
+                >
                     {/* Panel Header: Dynamic Live Status + Speaker & Mic Controls */}
                     <div className="border-b border-slate-900/[0.08] bg-slate-50/80 px-4 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
                         <div className="flex items-center justify-between gap-2">
@@ -2349,11 +2813,19 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     }
                                     if (m.role === "tool") {
                                         return (
-                                            <div key={m.id} className="flex items-start gap-2 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2 text-[12px] text-indigo-800 dark:border-[#818cf8]/25 dark:bg-[#5e6ad2]/12 dark:text-[#c7d2fe]">
+                                            <div key={m.id} className="flex items-start gap-2 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-1.5 text-[12px] text-indigo-800 dark:border-[#818cf8]/25 dark:bg-[#5e6ad2]/12 dark:text-[#c7d2fe]">
                                                 <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                                <div>
-                                                    <div className="font-mono text-[10px] opacity-75">{m.toolName}</div>
-                                                    <div className="font-medium">{m.text}</div>
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-center justify-between gap-2 font-mono text-[10px] opacity-80">
+                                                        <span>{m.toolName}</span>
+                                                        {m.timingLabel && (
+                                                            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/10 px-1.5 py-0.5 text-[9.5px]">
+                                                                <Timer className="h-2.5 w-2.5" />
+                                                                {m.timingLabel}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="truncate font-medium">{m.text}</div>
                                                 </div>
                                             </div>
                                         );
@@ -2518,6 +2990,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     </div>
                 </div>
                 </div>
+                )}
             </main>
 
             {/* Linear-Style BYOK Gemini API Key Modal (supports Escape & backdrop dismissal!) */}

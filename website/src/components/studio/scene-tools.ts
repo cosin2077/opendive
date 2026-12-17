@@ -46,15 +46,27 @@ export const sceneTools: LiveInteractionTool[] = [
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Point = { x: number; y: number };
 
+export interface SceneStepTiming {
+    cursorMs: number;
+    actionMs: number;
+    captureMs: number;
+    totalMs: number;
+}
+
 export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refresh: () => Promise<void>) {
     let epoch = 0;
     let queue = Promise.resolve();
     let last: Point = { x: 470, y: 270 };
     let hide: number;
+    const badge = cursor.querySelector("b");
+    function setBadge(tag?: string) {
+        if (badge) badge.textContent = tag ? `OpenDive · ${tag}` : "OpenDive";
+    }
     function cancel() {
         epoch++;
         clearTimeout(hide);
         cursor.style.opacity = "0";
+        setBadge();
     }
     function controls() {
         const bounds = root.getBoundingClientRect();
@@ -77,6 +89,7 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
     }
     const nameOf = (el: HTMLElement) => el.getAttribute("aria-label") || el.innerText.trim();
     async function perform(name: string, args: Record<string, unknown>, version: number) {
+        const tTotal0 = performance.now();
         function check() {
             if (version !== epoch || !root.isConnected) throw Error("Action cancelled");
         }
@@ -115,8 +128,13 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
         } else if (label && name !== "drag") {
             const options = controls().filter((node) => node.matches(selector));
             const exact = options.filter((node) => nameOf(node).toLowerCase() === label);
-            const matches = exact.length ? exact : options.filter((node) => nameOf(node).toLowerCase().includes(label));
-            if (matches.length !== 1) throw Error("Choose one visible control");
+            let matches = exact.length ? exact : options.filter((node) => nameOf(node).toLowerCase().includes(label));
+            if (matches.length > 1) {
+                const foreground = matches.filter((node) => node.closest(".od-price, .od-detail, .od-preview-bar"));
+                if (foreground.length === 1) matches = foreground;
+            }
+            if (matches.length === 0) throw Error(`Control not found: ${label}`);
+            if (matches.length > 1) throw Error(`Multiple controls match: ${label}`);
             el = matches[0]!;
             p = center(el);
         } else {
@@ -153,22 +171,27 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
             );
         }
         clearTimeout(hide);
-        await move(p, 200);
+        const actionTag = name === "type_text" ? "输入" : name === "drag" ? "拖动" : name === "scroll" ? "滚动" : "点击";
+        setBadge(actionTag);
+        const tCursor0 = performance.now();
+        await move(p, 150);
+        const cursorMs = Math.round(performance.now() - tCursor0);
         check();
         if (!target.isConnected || !target.contains(at(p))) throw Error("Target moved. Inspect the new frame.");
         cursor.firstElementChild?.animate(
             [
                 { transform: "scale(.3)", opacity: 1 },
-                { transform: "scale(2)", opacity: 0 },
+                { transform: "scale(2.1)", opacity: 0 },
             ],
-            400,
+            360,
         );
         const targetName = name === "scroll" ? "list" : nameOf(target);
+        const tAction0 = performance.now();
         if (name === "drag") {
             const end = point(args.toX, args.toY);
             pointer("pointerdown", p);
             try {
-                await move(end, 360, true);
+                await move(end, 320, true);
                 pointer("pointerup", end);
             } finally {
                 pointer("pointercancel", last);
@@ -188,11 +211,20 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
             pointer("pointerdown", p);
             pointer("pointerup", p);
         } else target.click();
-        await pause(60);
+        await pause(35);
+        const actionMs = Math.round(performance.now() - tAction0);
         check();
+        const tCapture0 = performance.now();
         await refresh();
+        const captureMs = Math.round(performance.now() - tCapture0);
         check();
-        return { ok: true, target: targetName };
+        const _timing: SceneStepTiming = {
+            cursorMs,
+            actionMs,
+            captureMs,
+            totalMs: Math.round(performance.now() - tTotal0),
+        };
+        return { ok: true, target: targetName, _timing };
     }
     return {
         cancel,
@@ -204,6 +236,7 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
                 .then((result) => {
                     hide = window.setTimeout(() => {
                         cursor.style.opacity = "0";
+                        setBadge();
                     }, 900);
                     return {
                         ...result,
@@ -216,7 +249,7 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
                                               (el.getAttribute("aria-pressed") === "true" ? " (active)" : ""),
                                       )
                                       .filter(Boolean)
-                                      .slice(0, 40)
+                                      .slice(0, 80)
                                 : [],
                     };
                 });
