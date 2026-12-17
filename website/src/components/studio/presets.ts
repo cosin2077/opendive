@@ -99,7 +99,7 @@ export const EXPERIENCES: Record<StageMode, ExperienceConfig> = {
             "Ask Gemini to highlight your drawing or pin a sticky note naming it.",
         ],
         stepsZh: [
-            "在画布随手画两笔（或点画布下方「火箭 / 架构图 / 界面草图」预设）。",
+            "在画布随手画两笔（或点画布下方「火箭 / 架构图 / 界面」预设）。",
             "连线后直接对着麦克风说话，或在对话区打字 / 点快捷提问。",
             "试试让它把画的主体高亮框出来，或贴一张便签给作品起名字！",
         ],
@@ -158,12 +158,12 @@ export const EXPERIENCES: Record<StageMode, ExperienceConfig> = {
         systemInstructionZh:
             "你是 OpenDive 实时屏幕协作搭档，正在持续观看用户共享的屏幕。帮助用户看代码、评界面或解说网页内容。遇到纯黑隐私遮罩框请勿猜测其中内容。需要指明位置时可调用 highlight_region 或 add_sticky_note。",
         stepsEn: [
-            "Click \"Share Window / Tab\" on the canvas to pick any screen or tab.",
+            "Click \"Share Window or Browser Tab\" on the canvas to pick any screen or tab.",
             "Drag the privacy mask box over tokens, chats, or personal info.",
             "Talk or type naturally while scrolling — focus stays right here in Studio.",
         ],
         stepsZh: [
-            "点击画布中央的「选择共享窗口 / 标签页」开启实时共享。",
+            "点击画布中央的「选择要共享的窗口 / 标签页」开启实时共享。",
             "把隐私遮罩框拖到密钥、聊天栏或邮箱上实现硬件级涂黑。",
             "边滚屏边直接说话或提问，页面焦点会自动停留在 Studio。",
         ],
@@ -190,12 +190,12 @@ export const EXPERIENCES: Record<StageMode, ExperienceConfig> = {
         systemInstructionZh:
             "你是 OpenDive 实时视觉伙伴，正通过摄像头与用户面对面交流。敏捷识别举到镜头前的物品、手势或笔记，用简短自然的中文互动。",
         stepsEn: [
-            "Click \"Enable Camera\" on the canvas to start your live feed.",
+            "Click \"Enable Live Camera\" on the canvas to start your live feed.",
             "Hold up an object or handwritten note in front of the lens.",
             "Speak naturally — try Duplex 1 mode for instant mid-sentence barge-in!",
         ],
         stepsZh: [
-            "点击画布中央的「开启摄像头」授权实景画面。",
+            "点击画布中央的「授权并开启实时摄像头」开启实景画面。",
             "把手边物品、手势或纸条举到镜头前，直接开口提问或打字。",
             "切到「全双工抢话」模式，还能体验 AI 说到一半直接插嘴打断！",
         ],

@@ -1,4 +1,4 @@
-import { createStream, overlayCoordinateGrid, type Frame, type Rect } from "@opendive/stream";
+import { createStream, type Rect } from "@opendive/stream";
 import {
     createLiveInteraction,
     exchangeWebRtcOffer,
@@ -46,6 +46,7 @@ import type { Locale, SearchIndexItem } from "../../lib/docs";
 import { Navbar } from "../Navbar";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
+    drawCoordinateRuler,
     drawHudOverlays,
     drawSourceStage,
     makePresetSketch,
@@ -171,6 +172,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const [maskEnabled, setMaskEnabled] = useState(false);
     const [maskRect, setMaskRect] = useState<Rect>(DEFAULT_MASK);
     const [draggingMask, setDraggingMask] = useState(false);
+    const [hoveringMask, setHoveringMask] = useState(false);
     const [overlayGrid, setOverlayGrid] = useState(false);
     const [showRoiBox, setShowRoiBox] = useState(false);
     const [showSubtitles, setShowSubtitles] = useState(true);
@@ -222,8 +224,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const showRoiRef = useRef(false);
     const stageModeRef = useRef<StageMode>("sketch");
     const statusHealthyRef = useRef(false);
+    const isDarkThemeRef = useRef(false);
+    const mediaActiveRef = useRef<StageMode | null>(null);
     const speakerMutedRef = useRef(false);
     const sendingTurnRef = useRef(false);
+    const connectSeqRef = useRef(0);
     const streamRef = useRef<ReturnType<typeof createStream> | null>(null);
     const dragRef = useRef<
         | { kind: "draw" }
@@ -271,17 +276,25 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     useEffect(() => { showRoiRef.current = showRoiBox; }, [showRoiBox]);
     useEffect(() => { stageModeRef.current = stageMode; }, [stageMode]);
     useEffect(() => { statusHealthyRef.current = statusHealthy; }, [statusHealthy]);
+    useEffect(() => { isDarkThemeRef.current = isDarkTheme; }, [isDarkTheme]);
+    useEffect(() => { mediaActiveRef.current = mediaActive; }, [mediaActive]);
     useEffect(() => {
         speakerMutedRef.current = speakerMuted;
         if (audioElRef.current) audioElRef.current.muted = speakerMuted;
     }, [speakerMuted]);
 
-    // Dismiss Settings popover on outside click & Escape; dismiss BYOK modal on Escape
+    // Dismiss Settings popover on outside click & Escape; dismiss BYOK modal on Escape (capture phase!)
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === "Escape") {
-                if (keyModalOpen) setKeyModalOpen(false);
-                if (advancedOpen) setAdvancedOpen(false);
+                if (keyModalOpen) {
+                    e.preventDefault();
+                    setKeyModalOpen(false);
+                }
+                if (advancedOpen) {
+                    e.preventDefault();
+                    setAdvancedOpen(false);
+                }
             }
         };
         const onPointerDown = (e: PointerEvent) => {
@@ -293,10 +306,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setAdvancedOpen(false);
             }
         };
-        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("keydown", onKeyDown, true);
         document.addEventListener("pointerdown", onPointerDown);
         return () => {
-            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("keydown", onKeyDown, true);
             document.removeEventListener("pointerdown", onPointerDown);
         };
     }, [advancedOpen, keyModalOpen]);
@@ -403,16 +416,28 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         streamRef.current = s;
         void (async () => {
             for await (const frame of s.frames) {
-                const outPixels = overlayGridRef.current ? overlayCoordinateGrid(frame) : frame;
-                const imgData = new ImageData(new Uint8ClampedArray(outPixels.rgba), outPixels.width, outPixels.height);
-                lastOutboundImgRef.current = imgData;
+                const imgData = new ImageData(new Uint8ClampedArray(frame.rgba), frame.width, frame.height);
+                const isDarkSurface =
+                    stageModeRef.current === "dashboard" || isDarkThemeRef.current || mediaActiveRef.current !== null;
 
-                const outCtx = outboundCanvasRef.current?.getContext("2d");
-                if (outCtx) outCtx.putImageData(imgData, 0, 0);
+                const outCtx = outboundCanvasRef.current?.getContext("2d", { willReadFrequently: true });
+                if (outCtx) {
+                    outCtx.putImageData(imgData, 0, 0);
+                    if (overlayGridRef.current) {
+                        drawCoordinateRuler(outCtx, {
+                            isDarkSurface,
+                            maskEnabled: effectiveMaskRef.current,
+                            maskRect: maskRectRef.current,
+                        });
+                    }
+                    lastOutboundImgRef.current = outCtx.getImageData(0, 0, frame.width, frame.height);
+                } else {
+                    lastOutboundImgRef.current = imgData;
+                }
 
                 const dispCtx = displayCanvasRef.current?.getContext("2d");
                 if (dispCtx) {
-                    dispCtx.putImageData(imgData, 0, 0);
+                    dispCtx.putImageData(lastOutboundImgRef.current ?? imgData, 0, 0);
                     drawHudOverlays(dispCtx, {
                         locale,
                         maskEnabled: effectiveMaskRef.current,
@@ -698,6 +723,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     // --- Stop Live Gemini Session ---
     const stopLiveSession = useCallback(
         (reason?: string) => {
+            // Invalidate any in-flight startLiveSession() promise chain immediately
+            connectSeqRef.current += 1;
             if (wsFeedTimerRef.current !== null) {
                 window.clearInterval(wsFeedTimerRef.current);
                 wsFeedTimerRef.current = null;
@@ -899,6 +926,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             const isDuplex = targetModel === GEMINI_LIVE_DUPLEX_1_MODEL;
 
             stopLiveSession();
+            const mySeq = ++connectSeqRef.current;
             setKeyInvalid(false);
             setConnState("connecting");
 
@@ -916,6 +944,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     speechConfig: [{ voice, language: isDuplex ? "en-US" : isZh ? "zh-CN" : "en-US" }],
                     mintAuthToken: true,
                 });
+                if (connectSeqRef.current !== mySeq) return;
                 pushLog("TOKEN", "ok", `auth_token minted (${session.interactionId.slice(0, 14)}…)`);
 
                 if (targetTransport === "webrtc") {
@@ -924,6 +953,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
                     let remoteAudioStream: MediaStream | null = null;
                     pc.ontrack = (ev) => {
+                        if (connectSeqRef.current !== mySeq) return;
                         if (ev.track.kind === "audio") {
                             remoteAudioStream = ev.streams[0] || new MediaStream([ev.track]);
                             if (audioElRef.current) {
@@ -957,12 +987,20 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     };
 
                     const handleWebRtcWireMessage = async (ev: MessageEvent) => {
+                        if (connectSeqRef.current !== mySeq) return;
                         try {
                             const msg = await decodeDcPayload(ev.data);
                             if (!msg || typeof msg.event_type !== "string") return;
 
                             if (msg.event_type === "interaction.connected") {
+                                streamRef.current?.requestKeyframe();
                                 repaintOutboundForWebRtc();
+                                window.setTimeout(() => {
+                                    if (connectSeqRef.current === mySeq) repaintOutboundForWebRtc();
+                                }, 180);
+                                window.setTimeout(() => {
+                                    if (connectSeqRef.current === mySeq) repaintOutboundForWebRtc();
+                                }, 420);
                                 pushLog("LIVE", "ok", "interaction.connected");
                             } else if (msg.event_type === "output.transcript.start") {
                                 const src: "user" | "model" = msg.source === "user" ? "user" : "model";
@@ -1033,12 +1071,15 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     };
 
                     pc.onconnectionstatechange = () => {
+                        if (connectSeqRef.current !== mySeq) return;
                         if (pc.connectionState === "connected") {
                             streamRef.current?.requestKeyframe();
                             repaintOutboundForWebRtc();
                             if (webrtcVideoPumpRef.current !== null) window.clearInterval(webrtcVideoPumpRef.current);
                             webrtcVideoPumpRef.current = window.setInterval(repaintOutboundForWebRtc, 500);
 
+                            // Clear any stale invalid-key error cards once live connection succeeds
+                            setMessages((prev) => prev.filter((m) => !(m.role === "error" && m.isAuthError)));
                             setConnState("connected");
                             setDuplexPhase("listening");
                             appendSystemMessage(
@@ -1078,11 +1119,20 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             const mic = await navigator.mediaDevices.getUserMedia({
                                 audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
                             });
+                            if (connectSeqRef.current !== mySeq) {
+                                mic.getTracks().forEach((t) => t.stop());
+                                pc.close();
+                                return;
+                            }
                             micStreamRef.current = mic;
                             for (const t of mic.getAudioTracks()) pc.addTrack(t, mic);
                             setMicActive(true);
                             attachAudioMeters(mic, remoteAudioStream);
                         } catch {
+                            if (connectSeqRef.current !== mySeq) {
+                                pc.close();
+                                return;
+                            }
                             pc.addTransceiver("audio", { direction: "recvonly" });
                             setMicActive(false);
                             pushLog("MIC", "warn", isZh ? "未获得麦克风权限，已降级为仅收听" : "Mic unavailable — receive-only");
@@ -1092,6 +1142,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     }
 
                     const offer = await pc.createOffer();
+                    if (connectSeqRef.current !== mySeq) { pc.close(); return; }
                     await pc.setLocalDescription(offer);
                     await new Promise<void>((resolve) => {
                         if (pc.iceGatheringState === "complete") return resolve();
@@ -1103,12 +1154,14 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             }
                         };
                     });
+                    if (connectSeqRef.current !== mySeq) { pc.close(); return; }
 
                     const { answerSdp } = await exchangeWebRtcOffer({
                         interactionId: session.interactionId,
                         authToken: session.authToken!,
                         offerSdp: pc.localDescription!.sdp,
                     });
+                    if (connectSeqRef.current !== mySeq) { pc.close(); return; }
                     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
                     pushLog("SDP", "info", isZh ? "WebRTC Answer 交换成功，等待 ICE 连通…" : "SDP answer set, connecting ICE…");
                 } else {
@@ -1132,6 +1185,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             },
                         }),
                         onEvent: (ev) => {
+                            if (connectSeqRef.current !== mySeq) return;
                             if (ev.type === "text") {
                                 activeUserMsgIdRef.current = null;
                                 setDuplexPhase("speaking");
@@ -1166,6 +1220,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     });
                     diveRef.current = dive;
                     await dive.start();
+                    if (connectSeqRef.current !== mySeq) {
+                        dive.close();
+                        return;
+                    }
+                    setMessages((prev) => prev.filter((m) => !(m.role === "error" && m.isAuthError)));
                     setConnState("connected");
                     setDuplexPhase("listening");
                     appendSystemMessage(
@@ -1178,17 +1237,22 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                               : `Connected to Gemini Live 1 (WebSocket · ${exp.labelEn})! Type below or click Mic.`,
                     );
 
-                    const pushFrame = () => {
+                    const pushFrame = (forceKeyframe = false) => {
                         if (!diveRef.current || diveRef.current.state !== "running" || sendingTurnRef.current) return;
                         const srcCtx = srcCanvasRef.current?.getContext("2d", { willReadFrequently: true });
                         if (!srcCtx) return;
+                        if (forceKeyframe) diveRef.current.stream.requestKeyframe();
                         const img = srcCtx.getImageData(0, 0, STAGE_W, STAGE_H);
                         diveRef.current.stream.push({ width: STAGE_W, height: STAGE_H, rgba: img.data }, performance.now());
                     };
-                    pushFrame();
-                    wsFeedTimerRef.current = window.setInterval(pushFrame, 1400);
+                    pushFrame(true);
+                    window.setTimeout(() => {
+                        if (connectSeqRef.current === mySeq) pushFrame(true);
+                    }, 350);
+                    wsFeedTimerRef.current = window.setInterval(() => pushFrame(false), 1400);
                 }
             } catch (err) {
+                if (connectSeqRef.current !== mySeq) return;
                 const raw = err instanceof Error ? err.message : String(err);
                 pushLog("FAILED", "err", raw);
                 const friendly = formatFriendlyApiError(raw, isZh);
@@ -1257,7 +1321,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             stageModeRef.current = nextMode;
             streamRef.current?.requestKeyframe();
 
-            if (connState === "connected") {
+            if (connState === "connected" || connState === "connecting") {
                 void startLiveSession(apiKey, nextMode, model, transport);
             }
         },
@@ -1303,12 +1367,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     const outCanvas = outboundCanvasRef.current;
                     const outCtx = outCanvas?.getContext("2d");
                     if (outCtx && lastOutboundImgRef.current) outCtx.putImageData(lastOutboundImgRef.current, 0, 0);
+                    const snapshotSource = lastOutboundImgRef.current ? outCanvas : srcCanvasRef.current;
                     const contentParts: Array<Record<string, unknown>> = [];
-                    if (outCanvas) {
+                    if (snapshotSource) {
                         const thumb = document.createElement("canvas");
                         thumb.width = 480;
                         thumb.height = 270;
-                        thumb.getContext("2d")?.drawImage(outCanvas, 0, 0, 480, 270);
+                        thumb.getContext("2d")?.drawImage(snapshotSource, 0, 0, 480, 270);
                         const dataUrl = thumb.toDataURL("image/jpeg", 0.68);
                         const b64 = dataUrl.split(",")[1];
                         if (b64 && b64.length < 44000) {
@@ -1371,8 +1436,22 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        if (!dragRef.current) return;
         const pt = getCanvasPoint(e);
+        if (!dragRef.current) {
+            if (effectiveMaskEnabled) {
+                const nx = pt.x / STAGE_W;
+                const ny = pt.y / STAGE_H;
+                const over =
+                    nx >= maskRect.x &&
+                    nx <= maskRect.x + maskRect.width &&
+                    ny >= maskRect.y &&
+                    ny <= maskRect.y + maskRect.height;
+                setHoveringMask((prev) => (prev === over ? prev : over));
+            } else {
+                setHoveringMask((prev) => (prev ? false : prev));
+            }
+            return;
+        }
         if (dragRef.current.kind === "mask") {
             const nx = Math.max(0, Math.min(1 - maskRect.width, pt.x / STAGE_W - dragRef.current.offsetX));
             const ny = Math.max(0, Math.min(1 - maskRect.height, pt.y / STAGE_H - dragRef.current.offsetY));
@@ -1393,6 +1472,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         if (!cleaned) return;
         setApiKey(cleaned);
         setKeyInvalid(false);
+        setMessages((prev) => prev.filter((m) => !(m.role === "error" && m.isAuthError)));
         try {
             if (rememberKey) localStorage.setItem(KEY_STORAGE, cleaned);
             else localStorage.removeItem(KEY_STORAGE);
@@ -1411,11 +1491,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         <div className="min-h-screen bg-[#fcfcfd] text-[#0f1115] dark:bg-[#08090a] dark:text-[#f7f8f8]">
             <Navbar locale={locale} currentPath={currentPath} searchIndex={searchIndex} />
 
-            {/* Compact Single-Row Linear Studio Control Bar (fits comfortably on 1280×720 & 390px mobile!) */}
-            <div className="border-b border-slate-900/[0.08] bg-white/85 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#0c0d10]/85">
+            {/* Compact Single-Row Linear Studio Control Bar (relative z-30 keeps Settings popover cleanly above Stage!) */}
+            <div className="relative z-30 border-b border-slate-900/[0.08] bg-white/85 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#0c0d10]/85">
                 <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
                     {/* Left: Human-Language Model Switcher + Settings Popover */}
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:flex-wrap">
                         <div className="inline-flex rounded-lg border border-slate-900/10 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
                             <button
                                 type="button"
@@ -1472,7 +1552,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 <ChevronDown className="h-3 w-3" />
                             </button>
                             {advancedOpen && (
-                                <div className="absolute right-0 top-9 z-40 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 shadow-xl dark:border-white/15 dark:bg-[#12141a] sm:left-0 sm:right-auto">
+                                <div className="absolute right-0 top-9 z-50 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 shadow-xl dark:border-white/15 dark:bg-[#12141a] sm:left-0 sm:right-auto">
                                     <div>
                                         <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
                                             {isZh ? "AI 语音音色" : "Gemini Voice"}
@@ -1533,7 +1613,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     ? "border-rose-500/45 bg-rose-500/12 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300"
                                     : apiKey
                                       ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
-                                      : "border-amber-500/40 bg-amber-500/[0.1] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300"
+                                      : "border-slate-900/12 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/12 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
                             }`}
                         >
                             {keyInvalid ? <AlertCircle className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
@@ -1596,8 +1676,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 </div>
             </div>
 
-            {/* Main Split Workspace — Fits cleanly above the fold on 1280×720 AND 1440×900! */}
-            <main className="mx-auto grid max-w-[1400px] grid-cols-1 items-start gap-4 px-4 py-3.5 sm:px-6 lg:grid-cols-[minmax(0,1.42fr)_minmax(370px,1fr)]">
+            {/* Main Split Workspace — Exact column parity at 1440×900 & 100% above-the-fold at 1280×720! */}
+            <main className="mx-auto grid max-w-[1400px] grid-cols-1 items-stretch gap-4 px-4 py-2.5 sm:px-6 lg:grid-cols-[minmax(0,1.42fr)_minmax(370px,1fr)] lg:py-3">
                 {/* LEFT COLUMN: Interactive Visual Stage */}
                 <div className="flex select-none flex-col gap-2.5">
                     {/* 4 Scene Switcher Tabs */}
@@ -1630,9 +1710,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         })}
                     </div>
 
-                    {/* Fixed-Height Single-Line Scene Info + Telemetry Strip (ZERO CLS layout jump!) */}
-                    <div className="flex h-9 items-center justify-between gap-2 overflow-hidden rounded-xl border border-slate-900/[0.07] bg-white px-3 text-[12px] text-slate-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-[#a1a7b3]">
-                        <span className="min-w-0 truncate">{isZh ? exp.shortDescZh : exp.shortDescEn}</span>
+                    {/* Fixed-Height Single-Line Scene Info + Telemetry Strip on Desktop (ZERO CLS), 2-line readable on mobile */}
+                    <div className="flex min-h-9 items-center justify-between gap-2 overflow-hidden rounded-xl border border-slate-900/[0.07] bg-white px-3 py-1.5 text-[12px] text-slate-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-[#a1a7b3] sm:h-9 sm:py-0">
+                        <span className="min-w-0 line-clamp-2 sm:line-clamp-1 sm:truncate">{isZh ? exp.shortDescZh : exp.shortDescEn}</span>
                         <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
                             <span
                                 title={isZh ? "OpenDive 单帧 RGB 色度差分耗时" : "OpenDive per-frame chromatic diff latency"}
@@ -1664,7 +1744,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         <canvas ref={outboundCanvasRef} width={STAGE_W} height={STAGE_H} className="hidden" />
                         <audio ref={audioElRef} autoPlay playsInline className="hidden" />
 
-                        <div className="relative bg-[#0b0d12]">
+                        <div
+                            className={`relative ${
+                                stageMode === "dashboard" || mediaActive !== null
+                                    ? "bg-[#0b0d12]"
+                                    : "bg-white dark:bg-[#0b0d12]"
+                            }`}
+                        >
                             <canvas
                                 ref={displayCanvasRef}
                                 width={STAGE_W}
@@ -1673,13 +1759,14 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 onPointerMove={handlePointerMove}
                                 onPointerUp={handlePointerUp}
                                 onPointerCancel={handlePointerUp}
-                                className={`block aspect-video w-full max-h-[430px] touch-none select-none object-contain ${
+                                onPointerLeave={() => setHoveringMask(false)}
+                                className={`block aspect-video w-full touch-none select-none ${
                                     draggingMask
                                         ? "cursor-grabbing"
-                                        : stageMode === "sketch"
-                                          ? "cursor-crosshair"
-                                          : effectiveMaskEnabled
-                                            ? "cursor-grab"
+                                        : hoveringMask
+                                          ? "cursor-grab"
+                                          : stageMode === "sketch"
+                                            ? "cursor-crosshair"
                                             : "cursor-default"
                                 }`}
                             />
@@ -1775,7 +1862,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 strokesRef.current = strokesRef.current.slice(0, -1);
                                                 streamRef.current?.markActive();
                                             }}
-                                            className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
+                                            className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white sm:min-h-0"
                                         >
                                             <Undo2 className="h-3 w-3" /> {isZh ? "撤销" : "Undo"}
                                         </button>
@@ -1785,7 +1872,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 strokesRef.current = [];
                                                 streamRef.current?.markActive();
                                             }}
-                                            className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
+                                            className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white sm:min-h-0"
                                         >
                                             <Eraser className="h-3 w-3" /> {isZh ? "清空" : "Clear"}
                                         </button>
@@ -1803,7 +1890,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                     strokesRef.current = makePresetSketch(p.k);
                                                     streamRef.current?.markActive();
                                                 }}
-                                                className="rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
+                                                className="min-h-[32px] rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white sm:min-h-0"
                                             >
                                                 {isZh ? p.zh : p.en}
                                             </button>
@@ -1877,7 +1964,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     type="button"
                                     onClick={() => setMaskEnabled((v) => !v)}
                                     title={isZh ? "编码前物理涂黑敏感区域" : "Physically black out sensitive region before encoding"}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition sm:min-h-0 ${
                                         maskEnabled
                                             ? "border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300"
                                             : "border-slate-900/10 bg-white text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0]"
@@ -1890,7 +1977,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     type="button"
                                     onClick={() => setOverlayGrid((v) => !v)}
                                     title={isZh ? "叠加 0..1000 辅助定位标尺" : "Overlay 0..1000 coordinate ruler"}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition sm:min-h-0 ${
                                         overlayGrid
                                             ? "border-indigo-500/35 bg-indigo-500/12 text-indigo-700 dark:text-[#c7d2fe]"
                                             : "border-slate-900/10 bg-white text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0]"
@@ -1903,7 +1990,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     type="button"
                                     onClick={() => setShowRoiBox((v) => !v)}
                                     title={isZh ? "显示 OpenDive 变化检测局部框" : "Show OpenDive ROI diff box"}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition sm:min-h-0 ${
                                         showRoiBox
                                             ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
                                             : "border-slate-900/10 bg-white text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0]"
@@ -1934,8 +2021,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     </div>
                 </div>
 
-                {/* RIGHT COLUMN: Persistent Live Conversation, Voice Status & Input Panel */}
-                <div className="linear-card flex h-[560px] flex-col overflow-hidden rounded-2xl lg:h-[622px]">
+                {/* RIGHT COLUMN: Stretches to exact height of Left Stage on lg+ with zero page overflow */}
+                <div className="relative h-[540px] lg:h-auto lg:min-h-[560px]">
+                <div className="linear-card flex h-full flex-col overflow-hidden rounded-2xl lg:absolute lg:inset-0">
                     {/* Panel Header: Dynamic Live Status + Speaker & Mic Controls */}
                     <div className="border-b border-slate-900/[0.08] bg-slate-50/80 px-4 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
                         <div className="flex items-center justify-between gap-2">
@@ -2237,7 +2325,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                         value={textInput}
                                         onChange={(e) => setTextInput(e.target.value)}
                                         onKeyDown={(e) => {
-                                            if (e.key === "Enter" && !e.shiftKey) {
+                                            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                                                 e.preventDefault();
                                                 sendTextTurn();
                                             }
@@ -2319,6 +2407,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         )}
                     </div>
                 </div>
+                </div>
             </main>
 
             {/* Linear-Style BYOK Gemini API Key Modal (supports Escape & backdrop dismissal!) */}
@@ -2330,6 +2419,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
+                        transition={{ duration: 0.12 }}
                         className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 px-4 backdrop-blur-sm dark:bg-black/75"
                         onPointerDown={(e) => {
                             if (e.target === e.currentTarget) setKeyModalOpen(false);
@@ -2392,6 +2482,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             onChange={(e) => setKeyDraft(e.target.value)}
                                             onKeyDown={(e) => {
                                                 if (e.key === "Enter") saveApiKey(true);
+                                                else if (e.key === "Escape") {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    setKeyModalOpen(false);
+                                                }
                                             }}
                                             placeholder="AIzaSy..."
                                             autoFocus

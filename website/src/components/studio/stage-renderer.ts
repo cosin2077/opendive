@@ -347,7 +347,7 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
             ctx.font = "12.5px 'JetBrains Mono', 'PingFang SC', monospace";
             ctx.fillText(
                 isZh
-                    ? "也可以点下方「火箭 / 架构图 / 界面草图」一键加载示例"
+                    ? "也可以点下方「火箭 / 架构图 / 界面」一键加载示例"
                     : "Or load a Rocket / Diagram / UI preset below",
                 W / 2,
                 H / 2 + 20,
@@ -629,6 +629,106 @@ function drawAiAnnotations(
         ctx.fillText(n.text.slice(0, 26), nx + 10, ny + 36);
     }
     ctx.lineWidth = 1;
+}
+
+/**
+ * Theme-aware crisp 0..1000 coordinate ruler overlay rendered via Canvas 2D.
+ * Skips any label pill that would intersect an active Privacy Mask so labels
+ * are never half-sliced, and adapts palette cleanly for Light vs Dark stages.
+ */
+export function drawCoordinateRuler(
+    ctx: CanvasRenderingContext2D,
+    opts: {
+        isDarkSurface: boolean;
+        maskEnabled: boolean;
+        maskRect: Rect;
+    },
+) {
+    const W = STAGE_W;
+    const H = STAGE_H;
+    const cols = 10;
+    const rows = 10;
+    const mx = opts.maskRect.x * W;
+    const my = opts.maskRect.y * H;
+    const mw = opts.maskRect.width * W;
+    const mh = opts.maskRect.height * H;
+
+    const hitsMask = (x: number, y: number, w: number, h: number) =>
+        opts.maskEnabled && x < mx + mw + 4 && x + w > mx - 4 && y < my + mh + 4 && y + h > my - 4;
+
+    ctx.save();
+    ctx.lineWidth = 1;
+
+    // Grid lines
+    for (let c = 1; c < cols; c++) {
+        const x = Math.round((c * W) / cols) + 0.5;
+        const major = c % 2 === 0;
+        ctx.strokeStyle = opts.isDarkSurface
+            ? major
+                ? "rgba(129, 140, 248, 0.34)"
+                : "rgba(129, 140, 248, 0.16)"
+            : major
+              ? "rgba(79, 70, 229, 0.24)"
+              : "rgba(99, 102, 241, 0.13)";
+        ctx.setLineDash(major ? [] : [3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+    }
+    for (let r = 1; r < rows; r++) {
+        const y = Math.round((r * H) / rows) + 0.5;
+        const major = r % 2 === 0;
+        ctx.strokeStyle = opts.isDarkSurface
+            ? major
+                ? "rgba(129, 140, 248, 0.34)"
+                : "rgba(129, 140, 248, 0.16)"
+            : major
+              ? "rgba(79, 70, 229, 0.24)"
+              : "rgba(99, 102, 241, 0.13)";
+        ctx.setLineDash(major ? [] : [3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Crisp theme-aware numeric pills
+    ctx.font = "600 9.5px 'JetBrains Mono', ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    const pillBg = opts.isDarkSurface ? "rgba(15, 23, 42, 0.86)" : "rgba(255, 255, 255, 0.92)";
+    const pillBorder = opts.isDarkSurface ? "rgba(129, 140, 248, 0.38)" : "rgba(99, 102, 241, 0.28)";
+    const pillText = opts.isDarkSurface ? "#c7d2fe" : "#4338ca";
+
+    const drawPill = (px: number, py: number, pw: number, ph: number, label: string) => {
+        if (hitsMask(px, py, pw, ph)) return;
+        ctx.fillStyle = pillBg;
+        ctx.beginPath();
+        ctx.roundRect(px, py, pw, ph, 4);
+        ctx.fill();
+        ctx.strokeStyle = pillBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = pillText;
+        ctx.fillText(label, px + pw / 2, py + ph / 2 + 0.5);
+    };
+
+    for (let c = 1; c < cols; c++) {
+        const x = Math.round((c * W) / cols);
+        const label = String(c * 100);
+        drawPill(x - 13, 4, 26, 14, label);
+    }
+    for (let r = 1; r < rows; r++) {
+        const y = Math.round((r * H) / rows);
+        const label = String(r * 100);
+        // Compact 20px-wide left pill (x=2..22) stays cleanly clear of Dashboard text at x=24
+        drawPill(2, y - 7, 20, 14, label);
+    }
+
+    ctx.restore();
 }
 
 export function drawHudOverlays(
