@@ -245,10 +245,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         roiSavePct: "0",
     });
 
-    // --- Stage Layout & Focus Mode ---
+    // --- Stage Layout & Cinema Theater Focus Mode ---
     const [focusMode, setFocusMode] = useState(false);
     const [autoFocus, setAutoFocus] = useState(true);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+    const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+    const [dockPromptsOpen, setDockPromptsOpen] = useState(false);
+    const dockPromptsRef = useRef<HTMLDivElement | null>(null);
 
     // --- Refs ---
     const webDriver = useRef<WebDriver | null>(null);
@@ -383,6 +386,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     setAdvancedOpen(false);
                     return;
                 }
+                if (dockPromptsOpen) {
+                    e.preventDefault();
+                    setDockPromptsOpen(false);
+                    return;
+                }
+                if (chatDrawerOpen) {
+                    e.preventDefault();
+                    setChatDrawerOpen(false);
+                    return;
+                }
                 if (focusMode) {
                     e.preventDefault();
                     setFocusMode(false);
@@ -398,6 +411,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             ) {
                 setAdvancedOpen(false);
             }
+            if (
+                dockPromptsOpen &&
+                dockPromptsRef.current &&
+                !dockPromptsRef.current.contains(e.target as Node)
+            ) {
+                setDockPromptsOpen(false);
+            }
         };
         window.addEventListener("keydown", onKeyDown, true);
         document.addEventListener("pointerdown", onPointerDown);
@@ -405,7 +425,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             window.removeEventListener("keydown", onKeyDown, true);
             document.removeEventListener("pointerdown", onPointerDown);
         };
-    }, [advancedOpen, focusMode, keyModalOpen]);
+    }, [advancedOpen, chatDrawerOpen, dockPromptsOpen, focusMode, keyModalOpen]);
 
     // Auto-scroll ONLY inside the chat container (NEVER scroll the outer browser page!)
     useEffect(() => {
@@ -930,6 +950,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             if (reason) {
                 setFocusMode(false);
                 setSidebarCollapsed(false);
+                setChatDrawerOpen(false);
+                setDockPromptsOpen(false);
                 pushLog("SESSION", "info", reason);
                 appendSystemMessage(reason);
             }
@@ -1850,22 +1872,25 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     }, [isZh, appendSystemMessage]);
     const exp = EXPERIENCES[stageMode];
     const quickTexts = isZh ? exp.quickTextsZh : exp.quickTextsEn;
+    const lastToolMsg = [...messages].reverse().find((m) => m.role === "tool");
+    const hasUserPrompt = messages.some((m) => m.role === "user");
+    const toolStepCount = messages.filter((m) => m.role === "tool").length;
 
     return (
         <div
             className={
                 focusMode
-                    ? "min-h-screen bg-[#0c0e14] text-[#f4f6fb] transition-colors duration-200"
+                    ? "flex min-h-screen flex-col bg-[#090b10] text-[#f4f6fb] transition-colors duration-200 lg:h-screen lg:overflow-hidden"
                     : "min-h-screen bg-[#fcfcfd] text-[#0f1115] transition-colors duration-200 dark:bg-[#08090a] dark:text-[#f7f8f8]"
             }
         >
             {!focusMode && <Navbar locale={locale} currentPath={currentPath} searchIndex={searchIndex} />}
 
-            {/* Top Control Bar: Ultra-compact single strip in Focus Mode; standard Linear bar in normal mode */}
+            {/* Top Control Bar: Ultra-compact 44px strip in Cinema Theater Mode; standard Linear bar in normal mode */}
             <div
                 className={
                     focusMode
-                        ? "relative z-30 border-b border-white/[0.08] bg-[#11131b]/95 backdrop-blur-md"
+                        ? "relative z-30 shrink-0 border-b border-white/[0.08] bg-[#0f1118]/95 backdrop-blur-md"
                         : "relative z-30 border-b border-slate-900/[0.08] bg-white/85 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#0c0d10]/85"
                 }
             >
@@ -2022,17 +2047,36 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         </div>
                     )}
 
-                    {/* Right: Focus Controls + Compact Folded Key Pill + Timer + Start/Disconnect CTA */}
+                    {/* Right: Focus / Drawer / Fold Controls + Compact Folded Key Pill + Timer + Start/Disconnect CTA */}
                     <div className="flex flex-wrap items-center gap-1.5">
-                        {focusMode && (
+                        {focusMode ? (
+                            <button
+                                type="button"
+                                onClick={() => setChatDrawerOpen((v) => !v)}
+                                title={chatDrawerOpen ? (isZh ? "收起悬浮对话记录" : "Close chat drawer") : isZh ? "悬浮展开对话记录与耗时明细（不缩小画面）" : "Open overlay chat & timing drawer"}
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                    chatDrawerOpen
+                                        ? "border-indigo-400/50 bg-indigo-500/25 text-white"
+                                        : "border-white/12 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]"
+                                }`}
+                            >
+                                <MessageSquare className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">{isZh ? "对话记录" : "Chat"}</span>
+                                {(toolStepCount > 0 || messages.length > 0) && (
+                                    <span className="rounded-full bg-indigo-500/35 px-1.5 py-0.2 font-mono text-[10px] text-indigo-100">
+                                        {toolStepCount > 0 ? toolStepCount : messages.length}
+                                    </span>
+                                )}
+                            </button>
+                        ) : (
                             <button
                                 type="button"
                                 onClick={() => setSidebarCollapsed((v) => !v)}
-                                title={sidebarCollapsed ? (isZh ? "展开右侧对话栏" : "Show chat panel") : isZh ? "收起右侧对话栏，演示屏全宽" : "Collapse chat for full-width stage"}
-                                className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2 py-1 text-[11.5px] font-medium text-slate-200 transition hover:bg-white/[0.12]"
+                                title={sidebarCollapsed ? (isZh ? "展开右侧对话栏" : "Show chat sidebar") : isZh ? "折叠右侧对话栏以放大演示屏" : "Fold right sidebar to widen stage"}
+                                className="hidden items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2 py-1 text-[11.5px] font-medium text-slate-600 transition hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#cbd5e1] dark:hover:text-white lg:inline-flex"
                             >
                                 {sidebarCollapsed ? <PanelRightOpen className="h-3.5 w-3.5" /> : <PanelRightClose className="h-3.5 w-3.5" />}
-                                <span className="hidden md:inline">{sidebarCollapsed ? (isZh ? "展开对话" : "Chat") : (isZh ? "收起对话" : "Hide chat")}</span>
+                                <span>{sidebarCollapsed ? (isZh ? "展开对话" : "Chat") : (isZh ? "收起对话" : "Fold chat")}</span>
                             </button>
                         )}
 
@@ -2040,11 +2084,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             type="button"
                             onClick={() => {
                                 setFocusMode((v) => {
-                                    if (v) setSidebarCollapsed(false);
+                                    if (v) {
+                                        setChatDrawerOpen(false);
+                                        setDockPromptsOpen(false);
+                                    } else {
+                                        setSidebarCollapsed(false);
+                                    }
                                     return !v;
                                 });
                             }}
-                            title={focusMode ? (isZh ? "退出专注大屏 (Esc)" : "Exit Focus mode (Esc)") : isZh ? "隐藏无关背景，放大演示屏幕" : "Hide background & enlarge stage"}
+                            title={focusMode ? (isZh ? "退出影院大屏 (Esc)" : "Exit Theater mode (Esc)") : isZh ? "隐藏无关背景，全屏影院级放大演示屏幕" : "Hide background & maximize stage in Theater mode"}
                             className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition ${
                                 focusMode
                                     ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30"
@@ -2052,7 +2101,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             }`}
                         >
                             {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                            <span>{focusMode ? (isZh ? "退出专注" : "Exit Focus") : isZh ? "专注大屏" : "Focus"}</span>
+                            <span>{focusMode ? (isZh ? "退出大屏" : "Exit") : isZh ? "影院大屏" : "Theater"}</span>
                         </button>
 
                         <button
@@ -2169,20 +2218,26 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 </div>
             </div>
 
-            {/* Main Split Workspace — Generous stage width for interactive web scenes + full theater Focus Mode */}
+            {/* Main Workspace — Split layout in normal mode (with foldable sidebar) & Full-Viewport Cinema Theater in Focus Mode */}
             <main
-                className={`mx-auto grid grid-cols-1 items-stretch gap-3.5 ${
+                className={
                     focusMode
-                        ? sidebarCollapsed
-                            ? "max-w-[1920px] px-4 py-2.5 lg:grid-cols-1"
-                            : "max-w-[1920px] px-3 py-2.5 sm:px-4 lg:grid-cols-[minmax(0,2.35fr)_minmax(320px,360px)]"
-                        : webMode
-                          ? "max-w-[1680px] px-4 py-2.5 sm:px-5 lg:grid-cols-[minmax(0,1.92fr)_minmax(340px,380px)] lg:py-3"
-                          : "max-w-[1520px] px-4 py-2.5 sm:px-6 lg:grid-cols-[minmax(0,1.52fr)_minmax(360px,420px)] lg:py-3"
-                }`}
+                        ? "relative mx-auto flex w-full max-w-[1920px] flex-1 flex-col justify-between gap-2 px-3 py-2 sm:px-5 lg:min-h-0"
+                        : `mx-auto grid grid-cols-1 items-stretch gap-3.5 ${
+                              sidebarCollapsed
+                                  ? "max-w-[1680px] px-4 py-2.5 sm:px-5 lg:grid-cols-1 lg:py-3"
+                                  : webMode
+                                    ? "max-w-[1680px] px-4 py-2.5 sm:px-5 lg:grid-cols-[minmax(0,1.95fr)_minmax(340px,380px)] lg:py-3"
+                                    : "max-w-[1520px] px-4 py-2.5 sm:px-6 lg:grid-cols-[minmax(0,1.52fr)_minmax(360px,420px)] lg:py-3"
+                          }`
+                }
             >
-                {/* LEFT COLUMN: Interactive Visual Stage */}
-                <div className="flex select-none flex-col justify-center gap-2">
+                {/* LEFT / CENTER STAGE */}
+                <div
+                    className={`flex select-none flex-col gap-2 ${
+                        focusMode ? "min-h-0 flex-1 items-center justify-center" : "justify-center"
+                    }`}
+                >
                     {/* Scene Switcher Tabs (hidden in Focus Mode since compact tabs are in the top strip) */}
                     {!focusMode && (
                         <div className="grid grid-cols-3 gap-1.5 xl:grid-cols-6">
@@ -2251,8 +2306,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     <div
                         className={`relative overflow-hidden rounded-2xl ${
                             focusMode
-                                ? "mx-auto w-full max-w-[calc((100vh-116px)*16/9)] border border-white/12 bg-[#141722] shadow-2xl shadow-black/50"
-                                : "linear-card"
+                                ? "mx-auto w-full max-w-[calc((100vh-158px)*16/9)] border border-white/12 bg-[#141722] shadow-2xl shadow-black/60"
+                                : sidebarCollapsed
+                                  ? "linear-card mx-auto w-full max-w-[calc((100vh-220px)*16/9)]"
+                                  : "linear-card"
                         }`}
                     >
                         <canvas ref={srcCanvasRef} width={STAGE_W} height={STAGE_H} className="hidden" />
@@ -2579,18 +2636,177 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     )}
                 </div>
 
-                {/* RIGHT COLUMN: Stretches to exact height of Left Stage on lg+; collapsible in Focus Mode */}
-                {!(focusMode && sidebarCollapsed) && (
+                {/* CINEMA BOTTOM COMMAND DOCK (only in Focus Mode — keeps full stage huge while enabling 1-click prompts, typing, mic & live action status!) */}
+                {focusMode && (
+                    <div className="relative z-30 mx-auto w-full max-w-[1280px] shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/12 bg-[#141722]/95 px-2.5 py-2 shadow-2xl shadow-black/50 backdrop-blur-xl">
+                            {/* Live status + audio/mic */}
+                            <div className="flex items-center gap-1.5">
+                                <span
+                                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                                        duplexPhase === "interrupted"
+                                            ? "bg-amber-400"
+                                            : duplexPhase === "speaking"
+                                              ? "animate-pulse bg-indigo-400"
+                                              : duplexPhase === "thinking"
+                                                ? "animate-pulse bg-sky-400"
+                                                : connState === "connected"
+                                                  ? "bg-emerald-400"
+                                                  : "bg-slate-500"
+                                    }`}
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setSpeakerMuted((v) => !v)}
+                                    title={speakerMuted ? (isZh ? "取消静音" : "Unmute") : isZh ? "静音 AI 语音" : "Mute"}
+                                    className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition ${
+                                        speakerMuted
+                                            ? "border-white/10 bg-white/[0.04] text-slate-400"
+                                            : "border-indigo-400/35 bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30"
+                                    }`}
+                                >
+                                    {speakerMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={connState !== "connected"}
+                                    onClick={() => void toggleLiveMic()}
+                                    title={micActive ? (isZh ? "关闭麦克风" : "Mute mic") : isZh ? "开启麦克风说话" : "Enable mic"}
+                                    className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2.5 text-[11.5px] font-medium transition disabled:opacity-45 ${
+                                        micActive
+                                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200"
+                                            : "border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.12]"
+                                    }`}
+                                >
+                                    {micActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+                                    <span className="hidden md:inline">{micActive ? (isZh ? "收音中" : "Mic On") : isZh ? "开麦" : "Mic"}</span>
+                                </button>
+                            </div>
+
+                            {/* Quick-prompt selector popover (so users can launch complex multi-step tasks right from Cinema Mode!) */}
+                            {!isDuplex && (
+                                <div ref={dockPromptsRef} className="relative">
+                                    <button
+                                        type="button"
+                                        disabled={connState !== "connected" || sendingTurn}
+                                        onClick={() => setDockPromptsOpen((v) => !v)}
+                                        className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11.5px] font-medium transition disabled:opacity-45 ${
+                                            !hasUserPrompt && connState === "connected"
+                                                ? "border-indigo-400/50 bg-indigo-500/25 text-indigo-100 hover:bg-indigo-500/35"
+                                                : "border-white/12 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]"
+                                        }`}
+                                    >
+                                        <Sparkles className="h-3.5 w-3.5 text-indigo-300" />
+                                        <span>{isZh ? "示例指令" : "Prompts"}</span>
+                                        <ChevronDown className="h-3 w-3 opacity-75" />
+                                    </button>
+                                    {dockPromptsOpen && (
+                                        <div className="absolute bottom-11 left-0 z-50 w-[min(540px,calc(100vw-2rem))] space-y-1.5 rounded-2xl border border-white/15 bg-[#161925] p-2.5 shadow-2xl shadow-black/70">
+                                            <div className="px-1.5 text-[11px] font-medium text-slate-400">
+                                                {isZh ? "点击立即发送给 Gemini Live 执行" : "Click to run immediately with Gemini Live"}
+                                            </div>
+                                            {quickTexts.map((qt, idx) => (
+                                                <button
+                                                    key={qt}
+                                                    type="button"
+                                                    disabled={connState !== "connected" || sendingTurn}
+                                                    onClick={() => {
+                                                        setDockPromptsOpen(false);
+                                                        sendTextTurn(qt);
+                                                    }}
+                                                    className="flex w-full items-start gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-left text-[12px] leading-snug text-slate-100 transition hover:border-indigo-400/50 hover:bg-indigo-500/15"
+                                                >
+                                                    <span className="mt-0.5 shrink-0 rounded bg-indigo-500/25 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200">
+                                                        {idx === 0 ? (isZh ? "全流程" : "Full") : `#${idx + 1}`}
+                                                    </span>
+                                                    <span>{qt}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Inline Command Input (or Duplex voice hint) */}
+                            {isDuplex ? (
+                                <div className="flex-1 truncate px-2 text-[12px] text-slate-300">
+                                    {isZh ? "🎙️ 全双工纯语音模式：直接对着麦克风说话，随时插嘴打断" : "🎙️ Full-Duplex voice mode: speak directly and interrupt anytime"}
+                                </div>
+                            ) : (
+                                <div className="flex min-w-[200px] flex-1 items-center gap-1.5">
+                                    <input
+                                        type="text"
+                                        disabled={connState !== "connected" || sendingTurn}
+                                        value={textInput}
+                                        onChange={(e) => setTextInput(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                                                e.preventDefault();
+                                                sendTextTurn();
+                                            }
+                                        }}
+                                        placeholder={
+                                            connState === "connected"
+                                                ? sendingTurn
+                                                    ? isZh
+                                                        ? "Gemini Live 正在操作页面…"
+                                                        : "Gemini Live is operating the page…"
+                                                    : isZh
+                                                      ? "输入自然语言指令按回车（或点左侧「示例指令」一键体验）…"
+                                                      : "Type a command & press Enter (or click Prompts)…"
+                                                : isZh
+                                                  ? "点击右上「开始实时对话」启动 Live 控制…"
+                                                  : "Click Start Live above to connect…"
+                                        }
+                                        className="h-8 w-full rounded-xl border border-white/12 bg-black/40 px-3 text-[12.5px] text-white placeholder-slate-400 focus:border-indigo-400 focus:outline-none disabled:opacity-65"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={connState !== "connected" || sendingTurn || !textInput.trim()}
+                                        onClick={() => sendTextTurn()}
+                                        className="inline-flex h-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 px-3 text-white transition hover:bg-indigo-500 disabled:opacity-40"
+                                        aria-label="Send"
+                                    >
+                                        <Send className="h-3.5 w-3.5" />
+                                    </button>
+                                </div>
+                            )}
+
+                            {/* Live Step Pill — opens the glass overlay chat drawer on click */}
+                            {lastToolMsg && (
+                                <button
+                                    type="button"
+                                    onClick={() => setChatDrawerOpen(true)}
+                                    title={isZh ? "点击查看完整操作步骤与耗时明细" : "View full action log & timings"}
+                                    className="hidden max-w-[260px] items-center gap-1.5 rounded-xl border border-indigo-400/25 bg-indigo-500/15 px-2.5 py-1 text-[11px] text-indigo-100 transition hover:bg-indigo-500/25 xl:inline-flex"
+                                >
+                                    <Wrench className="h-3 w-3 shrink-0 text-indigo-300" />
+                                    <span className="truncate font-medium">{lastToolMsg.text}</span>
+                                    {lastToolMsg.timingLabel && (
+                                        <span className="shrink-0 font-mono text-[10px] text-indigo-300">
+                                            {lastToolMsg.timingLabel}
+                                        </span>
+                                    )}
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* RIGHT COLUMN (Normal Mode) OR FLOATING GLASS SLIDE-OVER DRAWER (Focus Mode — never shrinks stage!) */}
+                {((!focusMode && !sidebarCollapsed) || (focusMode && chatDrawerOpen)) && (
                 <div
-                    className={`relative ${
-                        focusMode ? "h-[520px] lg:h-[calc(100vh-76px)]" : "h-[540px] lg:h-auto lg:min-h-[560px]"
-                    }`}
+                    className={
+                        focusMode
+                            ? "fixed bottom-[68px] right-3 top-[52px] z-40 w-[min(390px,calc(100vw-1.5rem))] dark"
+                            : "relative h-[540px] lg:h-auto lg:min-h-[560px]"
+                    }
                 >
                 <div
-                    className={`flex h-full flex-col overflow-hidden rounded-2xl lg:absolute lg:inset-0 ${
+                    className={`flex h-full flex-col overflow-hidden rounded-2xl ${
                         focusMode
-                            ? "border border-white/10 bg-white text-[#0f1115] shadow-2xl dark:bg-[#11131b] dark:text-[#f7f8f8]"
-                            : "linear-card"
+                            ? "border border-white/15 bg-[#121521]/95 text-[#f4f6fb] shadow-2xl shadow-black/75 backdrop-blur-xl"
+                            : "linear-card lg:absolute lg:inset-0"
                     }`}
                 >
                     {/* Panel Header: Dynamic Live Status + Speaker & Mic Controls */}
@@ -2673,6 +2889,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     {micActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
                                     <span>{micActive ? (isZh ? "收音中" : "Mic On") : isZh ? "开麦说话" : "Mic"}</span>
                                 </button>
+                                {focusMode && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setChatDrawerOpen(false)}
+                                        aria-label={isZh ? "关闭对话抽屉" : "Close chat drawer"}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-900/10 bg-white text-slate-500 transition hover:text-slate-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:text-white"
+                                    >
+                                        <X className="h-3.5 w-3.5" />
+                                    </button>
+                                )}
                             </div>
                         </div>
 

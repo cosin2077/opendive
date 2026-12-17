@@ -624,8 +624,8 @@
 }
 .od-title {
     font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    font-weight: 500;
+    letter-spacing: -2px;
 }
 .od-button,
 .od-badge {

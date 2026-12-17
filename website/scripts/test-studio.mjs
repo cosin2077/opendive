@@ -99,10 +99,16 @@ try {
     await click("开始实时对话");
     await page.getByPlaceholder("AIzaSy...").fill("fixture");
     await page.getByPlaceholder("AIzaSy...").press("Enter");
-    await page.getByText(/已连通 Gemini Live 1.*酒店地图/).waitFor();
-    // Auto Focus Mode hides Navbar and enlarges the interactive web stage beyond 960px at 1440px!
+    // Auto Cinema Theater Mode activates on connect: hides Navbar, collapses right sidebar, and maximizes stage (~1319px at 1440x940)
+    await page.getByRole("button", { name: "退出大屏", exact: true }).waitFor();
     const stageWidth = await page.locator(".od-viewport").evaluate((e) => e.getBoundingClientRect().width);
-    assert(stageWidth >= 960, `Expected enlarged stage >= 960px in Focus Mode, got ${stageWidth}`);
+    assert(stageWidth >= 1200, `Expected Cinema Theater stage >= 1200px at 1440x940, got ${stageWidth}`);
+    // Open the floating chat drawer to verify live status & messages without shrinking stage
+    await page.getByRole("button", { name: /对话记录/ }).click();
+    await page.getByText(/已连通 Gemini Live 1.*酒店地图/).waitFor();
+    const stageWidthWithDrawer = await page.locator(".od-viewport").evaluate((e) => e.getBoundingClientRect().width);
+    assert.equal(Math.round(stageWidthWithDrawer), Math.round(stageWidth), "Overlay drawer must not shrink stage");
+    await page.getByRole("button", { name: "关闭对话抽屉", exact: true }).click();
     await tap("价格");
     await tap("1500");
     await tap("4.5+");
@@ -125,9 +131,11 @@ try {
     await tool("drag", { x: 700, y: 800, toX: 620, toY: 740 });
     await verifyFrame();
     await tool("click_at", { x: 1200, y: 500 }, true);
-    await tool("click_at", { label: "退出专注" }, true);
+    await tool("click_at", { label: "退出大屏" }, true);
     await click("海报编辑器");
+    await page.getByRole("button", { name: /对话记录/ }).click();
     await page.getByText(/已连通 Gemini Live 1.*海报编辑器/).waitFor();
+    await page.getByRole("button", { name: "关闭对话抽屉", exact: true }).click();
     await page.waitForTimeout(400);
     await tap("公路");
     await tap("标签");
@@ -156,7 +164,7 @@ try {
     console.log("frames", frames);
     assert(frames >= 2);
     await page.setViewportSize({ width: 390, height: 660 });
-    await page.getByText("把标题水平居中，再把按钮改成蓝色。", { exact: true }).scrollIntoViewIfNeeded();
+    await page.getByRole("button", { name: "示例指令", exact: true }).scrollIntoViewIfNeeded();
     await tap("标题");
     await tap("橙色");
     assert.equal(await page.locator(".od-title").evaluate((e) => e.style.color), "rgb(255, 189, 80)");
