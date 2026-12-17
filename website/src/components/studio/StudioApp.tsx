@@ -21,6 +21,8 @@ import {
     Grid3X3,
     KeyRound,
     LayoutDashboard,
+    MapPinned,
+    PanelsTopLeft,
     MessageSquare,
     Mic,
     MicOff,
@@ -44,6 +46,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale, SearchIndexItem } from "../../lib/docs";
 import { Navbar } from "../Navbar";
+import { WebScene, type WebDriver } from "./WebScene";
+import { sceneTools } from "./scene-tools";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
     drawCoordinateRuler,
@@ -202,6 +206,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     });
 
     // --- Refs ---
+    const webDriver = useRef<WebDriver | null>(null);
+    const [sceneVersion, resetScene] = useState(0);
+    const webMode = stageMode === "hotel" || stageMode === "poster";
     const srcCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const outboundCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -261,7 +268,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         (stageMode === "screen" && mediaActive !== "screen") ||
         (stageMode === "camera" && mediaActive !== "camera");
     // Suppress privacy mask over idle Screen/Camera empty states so no blurry artifact appears!
-    const effectiveMaskEnabled = maskEnabled && !needsMediaPrompt;
+    const effectiveMaskEnabled = maskEnabled && !needsMediaPrompt && !webMode;
 
     // Auto-flip 6th brush ink when user toggles theme while selected
     useEffect(() => {
@@ -482,7 +489,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
             const now = performance.now();
             const isDark = document.documentElement.classList.contains("dark");
-            drawSourceStage(
+            if (stageModeRef.current !== "hotel" && stageModeRef.current !== "poster") drawSourceStage(
                 ctx,
                 {
                     mode: stageModeRef.current,
@@ -634,6 +641,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
     // --- Unified Barge-In Handler (WebRTC + WebSocket, Live 1 + Duplex 1) ---
     const handleBargeIn = useCallback(() => {
+        webDriver.current?.cancel();
         flushPcmQueue();
         const interruptedId = activeModelMsgIdRef.current;
         activeModelMsgIdRef.current = null;
@@ -783,6 +791,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const stopLiveSession = useCallback(
         (reason?: string) => {
             // Invalidate any in-flight startLiveSession() promise chain immediately
+            webDriver.current?.cancel();
             connectSeqRef.current += 1;
             if (wsFeedTimerRef.current !== null) {
                 window.clearInterval(wsFeedTimerRef.current);
@@ -995,6 +1004,22 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             setConnState("connecting");
 
             const exp = EXPERIENCES[targetMode];
+            const web = targetMode === "hotel" || targetMode === "poster";
+            const tools = web ? sceneTools : STUDIO_TOOLS;
+            const seen = new Set<string>();
+            const execute = async (id: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+                if (connectSeqRef.current !== mySeq) return { error: "Inactive session" };
+                if (!web) return executeStudioTool(name, args);
+                if (!webDriver.current || !id || seen.has(id)) return { error: "Inactive or duplicate action" };
+                seen.add(id);
+                const driver = webDriver.current;
+                const result = await driver.run(name, args);
+                if (connectSeqRef.current !== mySeq || driver !== webDriver.current) return { error: "Scene changed" };
+                const summary = "error" in result ? result.error : result.target;
+                pushLog("TOOL", "tool", name + " · " + summary);
+                setMessages(prev => [...prev, { id: "tool_" + mySeq + "_" + id, role: "tool", toolName: name, text: summary, time: nowStamp() }]);
+                return result;
+            };
             const sysPrompt = isZh ? exp.systemInstructionZh : exp.systemInstructionEn;
 
             try {
@@ -1003,7 +1028,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     apiKey: effectiveKey,
                     model: targetModel,
                     systemInstruction: sysPrompt,
-                    tools: STUDIO_TOOLS,
+                    tools,
                     thinkingLevel: "low",
                     speechConfig: [{ voice, language: isDuplex ? "en-US" : isZh ? "zh-CN" : "en-US" }],
                     audioConfig: { activity_handling: "start_of_activity_interrupts" },
@@ -1098,7 +1123,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             } else if (msg.event_type === "output.interrupted") {
                                 handleBargeIn();
                             } else if (msg.event_type === "function_call" && msg.name) {
-                                const result = executeStudioTool(msg.name, (msg.arguments || {}) as Record<string, unknown>);
+                                const result = await execute(msg.call_id ?? "", msg.name, (msg.arguments || {}) as Record<string, unknown>);
+                                if (connectSeqRef.current !== mySeq) return;
                                 const replyPayload = JSON.stringify({
                                     event_type: "function_result",
                                     call_id: msg.call_id ?? "",
@@ -1231,7 +1257,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         sourceId: "opendive-studio-ws",
                         maxFps: 1,
                         masks: effectiveMaskRef.current ? [maskRectRef.current] : [],
-                        allowedTools: STUDIO_TOOLS.map((t) => t.name!).filter(Boolean),
+                        allowedTools: tools.map((t) => t.name!).filter(Boolean),
                         provider: geminiLiveInteractions({
                             interactionId: session.interactionId,
                             model: targetModel,
@@ -1256,8 +1282,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 activeModelMsgIdRef.current = null;
                                 appendTranscriptDelta("user", ev.text);
                             } else if (ev.type === "toolCall") {
-                                const result = executeStudioTool(ev.call.name, ev.call.args);
-                                ev.call.respond(result);
+                                void execute(ev.call.id, ev.call.name, ev.call.args).then(result => ev.call.respond(result));
                             } else if (ev.type === "interrupted") {
                                 handleBargeIn();
                             } else if (ev.type === "turnComplete") {
@@ -1298,7 +1323,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     );
 
                     const pushFrame = (forceKeyframe = false) => {
-                        if (!diveRef.current || diveRef.current.state !== "running" || sendingTurnRef.current) return;
+                        if (!diveRef.current || diveRef.current.state !== "running" || (!web && sendingTurnRef.current)) return;
                         const srcCtx = srcCanvasRef.current?.getContext("2d", { willReadFrequently: true });
                         if (!srcCtx) return;
                         if (forceKeyframe) diveRef.current.stream.requestKeyframe();
@@ -1360,7 +1385,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             setLiveSubtitle(null);
             setTelemetry((prev) => ({ ...prev, roiSavePct: "0" }));
 
-            if (nextMode === "sketch") {
+            if (nextMode === "hotel" || nextMode === "poster") {
+                setMaskEnabled(false);
+                setOverlayGrid(false);
+                setShowRoiBox(false);
+            } else if (nextMode === "sketch") {
                 strokesRef.current = makePresetSketch("rocket");
                 setMaskEnabled(false);
             } else if (nextMode === "dashboard") {
@@ -1378,6 +1407,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setMaskEnabled(false);
             }
 
+            lastOutboundImgRef.current = null;
+            for (const canvas of [srcCanvasRef.current, outboundCanvasRef.current]) {
+                canvas?.getContext("2d")?.clearRect(0, 0, STAGE_W, STAGE_H);
+            }
             setStageMode(nextMode);
             stageModeRef.current = nextMode;
             streamRef.current?.requestKeyframe();
@@ -1545,6 +1578,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     };
 
     const isDuplex = model === GEMINI_LIVE_DUPLEX_1_MODEL;
+    const onCaptureError = useCallback(() => {
+        appendSystemMessage(isZh ? "示例页面采集失败，请重置场景。" : "Could not capture the demo. Reset the scene.");
+    }, [isZh, appendSystemMessage]);
     const exp = EXPERIENCES[stageMode];
     const quickTexts = isZh ? exp.quickTextsZh : exp.quickTextsEn;
 
@@ -1741,11 +1777,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             <main className="mx-auto grid max-w-[1400px] grid-cols-1 items-stretch gap-4 px-4 py-2.5 sm:px-6 lg:grid-cols-[minmax(0,1.42fr)_minmax(370px,1fr)] lg:py-3">
                 {/* LEFT COLUMN: Interactive Visual Stage */}
                 <div className="flex select-none flex-col gap-2.5">
-                    {/* 4 Scene Switcher Tabs */}
-                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {/* Scene Switcher Tabs */}
+                    <div className="grid grid-cols-3 gap-1.5 xl:grid-cols-6">
                         {(
                             [
                                 { id: "sketch" as StageMode, icon: PenTool },
+                                { id: "hotel" as StageMode, icon: MapPinned },
+                                { id: "poster" as StageMode, icon: PanelsTopLeft },
                                 { id: "dashboard" as StageMode, icon: LayoutDashboard },
                                 { id: "screen" as StageMode, icon: Monitor },
                                 { id: "camera" as StageMode, icon: Camera },
@@ -1821,7 +1859,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 onPointerUp={handlePointerUp}
                                 onPointerCancel={handlePointerUp}
                                 onPointerLeave={() => setHoveringMask(false)}
-                                className={`block aspect-video w-full touch-none select-none ${
+                                className={`${webMode ? "invisible" : ""} block aspect-video w-full touch-none select-none ${
                                     draggingMask
                                         ? "cursor-grabbing"
                                         : hoveringMask
@@ -1831,6 +1869,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             : "cursor-default"
                                 }`}
                             />
+
+                            {(stageMode === "hotel" || stageMode === "poster") && (
+                                <WebScene key={stageMode + sceneVersion} mode={stageMode} zh={isZh} source={srcCanvasRef}
+                                    driver={webDriver} onError={onCaptureError} />
+                            )}
 
                             {/* Clean Centered Action Overlay for Share Screen / Camera when not active */}
                             {needsMediaPrompt && (
@@ -2019,8 +2062,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 )}
                             </div>
 
-                            {/* Right: Privacy Mask / Grid / ROI Toggles */}
-                            <div className="flex items-center gap-1">
+                            {webMode && <button className="rounded-md border px-3 py-1 text-xs" type="button"
+                                onClick={() => resetScene(v => v + 1)}>{isZh ? "重置示例" : "Reset example"}</button>}
+                            <div className={webMode ? "hidden" : "flex items-center gap-1"}>
                                 <button
                                     type="button"
                                     onClick={() => setMaskEnabled((v) => !v)}

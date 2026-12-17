@@ -1,0 +1,16 @@
+Harbourstay is a simulation. All properties, pins, rates and reviews are fictional.
+Map artwork rendered from OpenStreetMap roads, buildings, parks and coastline.
+© OpenStreetMap contributors, ODbL 1.0 https://www.openstreetmap.org/copyright
+Hong Kong extract via https://download.geofabrik.de/asia/china/hong-kong.html
+
+Travel photography via Unsplash https://unsplash.com/license
+0.jpg https://images.unsplash.com/photo-1611892440504-42a792e24d32
+1.jpg https://images.unsplash.com/photo-1566665797739-1674de7a421a
+2.jpg https://images.unsplash.com/photo-1578683010236-d716f9a3f461
+4.jpg https://images.unsplash.com/photo-1582719478250-c89cae4dc85b
+5.jpg https://images.unsplash.com/photo-1590490360182-c33d57733427
+6.jpg https://images.unsplash.com/photo-1542314831-068cd1dbfeeb
+7.jpg https://images.unsplash.com/photo-1618773928121-c32242e63f39
+9.jpg https://images.unsplash.com/photo-1464822759023-fed622ff2c3b
+10.jpg https://images.unsplash.com/photo-1470770841072-f978cf4d019e
+11.jpg https://images.unsplash.com/photo-1500530855697-b586d89ba3ee
