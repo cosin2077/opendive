@@ -1,8 +1,8 @@
 import { motion } from "framer-motion";
-import { ArrowRight, BookOpen, Check, Copy, Radio } from "lucide-react";
+import { ArrowRight, BookOpen, Check, Copy, Play, Radio } from "lucide-react";
 import { useState } from "react";
-import { ChartDemo } from "./ChartDemo";
 import type { Locale } from "../lib/docs";
+import { HeroDemoStage } from "./HeroDemoStage";
 
 export function HeroStage({ locale }: { locale: Locale }) {
     const isZh = locale === "zh";
@@ -18,6 +18,7 @@ export function HeroStage({ locale }: { locale: Locale }) {
     };
 
     const studioHref = isZh ? "/zh/studio" : "/studio";
+    const studioDemoHref = isZh ? "/zh/studio?scene=hotel&demo=1" : "/studio?scene=hotel&demo=1";
     const docsHref = isZh ? "/zh/docs/getting-started" : "/docs/getting-started";
 
     return (
@@ -25,7 +26,7 @@ export function HeroStage({ locale }: { locale: Locale }) {
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
                 <div className="mx-auto max-w-3xl text-center">
                     <motion.a
-                        href={studioHref}
+                        href={studioDemoHref}
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.35 }}
@@ -37,8 +38,8 @@ export function HeroStage({ locale }: { locale: Locale }) {
                         </span>
                         <span>
                             {isZh
-                                ? "在线画板 · 用自己的 Gemini 密钥体验"
-                                : "Try the drawing board with your Gemini key"}
+                                ? "免 Key 影院演示上线 · 酒店找房 & 海报排版 15 步实时操控"
+                                : "Keyless Cinema Demo · 15-step Hotel Map & Poster Editor control"}
                         </span>
                         <ArrowRight className="h-3 w-3" />
                     </motion.a>
@@ -71,8 +72,8 @@ export function HeroStage({ locale }: { locale: Locale }) {
                         className="mx-auto mt-5 max-w-2xl text-pretty text-[15.5px] leading-relaxed text-slate-600 dark:text-[#8a8f98] sm:text-[17px]"
                     >
                         {isZh
-                            ? "OpenDive 让你的 Agent 实时跟上屏幕变化。你可以边操作边问「刚才哪条曲线涨了？」保留原来的主模型，打字就能用，语音可选。"
-                            : "OpenDive lets your agent follow changes on screen. Switch filters and ask, “Which line went up?” Keep your model and use text or voice."}
+                            ? "告别逐轮整屏截图与高延迟。OpenDive 通过持续视频流与本地帧差分，让你的 Agent 在亚秒级内边看画面边连操复杂网页——保留原有主模型，支持文字、全双工语音打断与录屏学流程。"
+                            : "Leave slow per-turn screenshots behind. OpenDive pairs persistent video streams with local frame diffing so agents see and operate complex UIs in sub-second steps — keep your primary model, with text, full-duplex voice, and demo learning."}
                     </motion.p>
 
                     <motion.div
@@ -82,20 +83,28 @@ export function HeroStage({ locale }: { locale: Locale }) {
                         className="mt-8 flex flex-wrap items-center justify-center gap-3"
                     >
                         <a
-                            href={studioHref}
+                            href={studioDemoHref}
                             className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-[14px] font-medium text-white shadow-sm transition hover:bg-slate-800 dark:bg-[#f7f8f8] dark:text-[#08090a] dark:hover:bg-white"
                         >
-                            <Radio className="h-4 w-4 text-emerald-400 dark:text-emerald-600" />
-                            <span>{isZh ? "在线体验" : "Try Live Studio"}</span>
+                            <Play className="h-3.5 w-3.5 fill-current text-emerald-400 dark:text-emerald-600" />
+                            <span>{isZh ? "免 Key 观看影院 Demo" : "Watch Keyless Demo"}</span>
                             <ArrowRight className="h-3.5 w-3.5" />
                         </a>
 
                         <a
-                            href={docsHref}
-                            className="inline-flex items-center gap-2 rounded-lg border border-slate-900/12 bg-white px-5 py-2.5 text-[14px] font-medium text-slate-900 shadow-2xs transition hover:border-slate-900/25 hover:bg-slate-50 dark:border-white/15 dark:bg-white/[0.04] dark:text-white dark:shadow-none dark:hover:border-white/25 dark:hover:bg-white/[0.09]"
+                            href={studioHref}
+                            className="inline-flex items-center gap-2 rounded-lg border border-slate-900/12 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-900 shadow-2xs transition hover:border-slate-900/25 hover:bg-slate-50 dark:border-white/15 dark:bg-white/[0.04] dark:text-white dark:shadow-none dark:hover:border-white/25 dark:hover:bg-white/[0.09]"
                         >
-                            <BookOpen className="h-4 w-4 text-indigo-600 dark:text-[#818cf8]" />
-                            <span>{isZh ? "快速接入" : "Get started"}</span>
+                            <Radio className="h-4 w-4 text-indigo-600 dark:text-[#818cf8]" />
+                            <span>{isZh ? "接 Key 实测 Studio" : "Try with Gemini Key"}</span>
+                        </a>
+
+                        <a
+                            href={docsHref}
+                            className="inline-flex items-center gap-2 rounded-lg border border-slate-900/12 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-900 shadow-2xs transition hover:border-slate-900/25 hover:bg-slate-50 dark:border-white/15 dark:bg-white/[0.04] dark:text-white dark:shadow-none dark:hover:border-white/25 dark:hover:bg-white/[0.09]"
+                        >
+                            <BookOpen className="h-4 w-4 text-slate-500 dark:text-[#8a8f98]" />
+                            <span>{isZh ? "快速接入" : "Docs"}</span>
                         </a>
 
                         <button
@@ -115,7 +124,7 @@ export function HeroStage({ locale }: { locale: Locale }) {
                     </motion.div>
                 </div>
 
-                <ChartDemo locale={locale} />
+                <HeroDemoStage locale={locale} />
             </div>
         </section>
     );

@@ -1,9 +1,9 @@
 import { motion } from "framer-motion";
-import { ChartColumn, MapPin, PencilLine } from "lucide-react";
+import { ArrowUpRight, Film, MapPin, Mic, Palette } from "lucide-react";
 import type { MouseEvent } from "react";
 import type { Locale } from "../lib/docs";
 
-function handleMouseMove(e: MouseEvent<HTMLDivElement>) {
+function handleMouseMove(e: MouseEvent<HTMLAnchorElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     e.currentTarget.style.setProperty("--mouse-x", `${e.clientX - rect.left}px`);
     e.currentTarget.style.setProperty("--mouse-y", `${e.clientY - rect.top}px`);
@@ -11,25 +11,49 @@ function handleMouseMove(e: MouseEvent<HTMLDivElement>) {
 
 export function BentoFeatures({ locale }: { locale: Locale }) {
     const isZh = locale === "zh";
+    const studioBase = isZh ? "/zh/studio" : "/studio";
+    const docsBase = isZh ? "/zh/docs" : "/docs";
 
     const cards = [
         {
-            icon: ChartColumn,
-            title: isZh ? "切换筛选条件后，哪条线涨了？" : "Which line rose after I changed the filter?",
-            desc: isZh ? "把筛选前后的画面交给视觉模型。即使图表里的数值不在网页文本里，Agent 也能从图上比较走势。"
-                : "Share the chart before and after the filter change. The vision model can compare trends even when the values are missing from the page text.",
-        },
-        {
             icon: MapPin,
-            title: isZh ? "地图上那个蓝色标记在哪？" : "Where’s the blue pin on this map?",
-            desc: isZh ? "OpenDive 可以返回标记在当前画面中的坐标。你的 Agent 决定是否点击，缩放或平移后可以重新定位。"
-                : "Ask for the pin’s coordinates in the current view. Your agent decides whether to click and can locate it again after a pan or zoom.",
+            badge: isZh ? "免 Key 影院演示" : "Keyless Demo",
+            title: isZh ? "多条件筛选与地图联动" : "Map & multi-filter workflows",
+            desc: isZh
+                ? "边看屏幕变化边连续完成价格、评分、海景、地铁与早餐筛选，打开榜首详情收藏并升房型——12 步一气呵成。"
+                : "Follow live UI updates across budget, rating, sea-view, and transit filters, then open, save, upgrade rooms, and confirm in 12 steps.",
+            cta: isZh ? "观看 12 步找房演示" : "Watch 12-step hotel demo",
+            href: `${studioBase}?scene=hotel&demo=1`,
         },
         {
-            icon: PencilLine,
-            title: isZh ? "我画的两个框对齐了吗？" : "Are these two boxes aligned?",
-            desc: isZh ? "在 Live Studio 画板上画两个框，打字提问。再画一条线，接着追问，也可以开启麦克风边画边聊。"
-                : "Sketch two boxes in Live Studio and type your question. Add a line and ask again, or turn on the microphone to talk as you draw.",
+            icon: Palette,
+            badge: isZh ? "免 Key 影院演示" : "Keyless Demo",
+            title: isZh ? "Canvas 与视觉排版编辑" : "Canvas & visual layout editing",
+            desc: isZh
+                ? "直接看懂图层、配色、居中对齐与画布图例，不再受限于 DOM 缺失。15 步完成换图、改字、配色到导出 PNG。"
+                : "See layers, color swatches, alignment, and 12px canvas legends directly — restyle backgrounds, typography, and export PNG in 15 steps.",
+            cta: isZh ? "观看 15 步海报排版" : "Watch 15-step poster demo",
+            href: `${studioBase}?scene=poster&demo=1`,
+        },
+        {
+            icon: Mic,
+            badge: isZh ? "WebRTC 全双工" : "Full-Duplex",
+            title: isZh ? "实时画板、隐私遮罩与语音打断" : "Co-draw, privacy masks & barge-in",
+            desc: isZh
+                ? "接入 Gemini Live / Duplex，边画边聊、随时语音打断；敏感密钥区域在本地直接打黑遮罩，绝不离开浏览器。"
+                : "Stream live sketches or ops dashboards over WebRTC with natural voice barge-in, while local privacy masks redact secrets before frames leave.",
+            cta: isZh ? "打开画板与隐私遮罩" : "Try Co-Draw & Masks",
+            href: `${studioBase}?scene=sketch`,
+        },
+        {
+            icon: Film,
+            badge: isZh ? "只读录屏学习" : "Read-Only Learning",
+            title: isZh ? "录屏示范一次，自动沉淀步骤" : "Learn workflows from a recording",
+            desc: isZh
+                ? "调用 learnFromDemonstration 对录屏视频提取结构化步骤草稿，全程严格只读不误触页面，交给主 Agent 复核执行。"
+                : "Pass a recorded clip to learnFromDemonstration to extract an ordered reusable step draft — strictly read-only, zero side effects.",
+            cta: isZh ? "查看 SDK 接入文档" : "Read SDK guide",
+            href: `${docsBase}/getting-started`,
         },
     ];
 
@@ -38,38 +62,53 @@ export function BentoFeatures({ locale }: { locale: Locale }) {
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
                 <div className="max-w-2xl">
                     <div className="font-mono text-[11.5px] font-medium uppercase tracking-[0.14em] text-indigo-600 dark:text-[#818cf8]">
-                        {isZh ? "使用场景" : "Use cases"}
+                        {isZh ? "实战场景" : "Live Capabilities"}
                     </div>
                     <h2 className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-slate-950 dark:text-white sm:text-4xl">
-                        {isZh ? "试着问问你的 Agent" : "Ask about what you see."}
+                        {isZh ? "从看懂画面，到丝滑完成复杂操作" : "From watching the screen to finishing real tasks."}
                     </h2>
+                    <p className="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-[#8a8f98]">
+                        {isZh
+                            ? "每个场景都已在 Live Studio 中实装，点击即可直接进入对应演示或交互环境。"
+                            : "Every capability ships inside Live Studio — jump straight into a keyless demo or live session."}
+                    </p>
                 </div>
 
-                <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-2">
                     {cards.map((card, idx) => {
                         const Icon = card.icon;
                         return (
-                            <motion.div
+                            <motion.a
                                 key={card.title}
+                                href={card.href}
                                 initial={{ opacity: 0, y: 12 }}
                                 whileInView={{ opacity: 1, y: 0 }}
                                 viewport={{ once: true }}
                                 transition={{ duration: 0.4, delay: idx * 0.04 }}
                                 onMouseMove={handleMouseMove}
-                                className="linear-card spotlight-card rounded-2xl p-6"
+                                className="linear-card spotlight-card group flex flex-col justify-between rounded-2xl p-6 transition hover:border-indigo-500/35"
                             >
-                                <div className="flex items-center justify-between">
-                                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-900/10 bg-slate-50 text-indigo-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#818cf8]">
-                                        <Icon className="h-4.5 w-4.5" />
-                                    </span>
+                                <div>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-900/10 bg-slate-50 text-indigo-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#818cf8]">
+                                            <Icon className="h-4.5 w-4.5" />
+                                        </span>
+                                        <span className="rounded-full border border-indigo-500/20 bg-indigo-500/[0.06] px-2.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:border-indigo-400/20 dark:text-indigo-300">
+                                            {card.badge}
+                                        </span>
+                                    </div>
+                                    <h3 className="mt-4 text-[17px] font-semibold tracking-[-0.015em] text-slate-950 dark:text-white">
+                                        {card.title}
+                                    </h3>
+                                    <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-[#8a8f98]">
+                                        {card.desc}
+                                    </p>
                                 </div>
-                                <h3 className="mt-4 text-[16.5px] font-semibold tracking-[-0.015em] text-slate-950 dark:text-white">
-                                    {card.title}
-                                </h3>
-                                <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-[#8a8f98]">
-                                    {card.desc}
-                                </p>
-                            </motion.div>
+                                <div className="mt-5 inline-flex items-center gap-1 text-[13px] font-medium text-indigo-700 transition group-hover:translate-x-0.5 dark:text-indigo-300">
+                                    <span>{card.cta}</span>
+                                    <ArrowUpRight className="h-3.5 w-3.5" />
+                                </div>
+                            </motion.a>
                         );
                     })}
                 </div>

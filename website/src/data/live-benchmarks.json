@@ -1,0 +1,310 @@
+{
+  "suite1": {
+    "rest-3.8-flash": {
+      "model": "gemini-3.8-flash",
+      "connectMs": 0,
+      "wallMs": 17915,
+      "avgTurnMs": 4479,
+      "medianTurnMs": 4373,
+      "pass": 3,
+      "total": 4,
+      "totalTokens": 12784,
+      "perTurnTokens": [
+        1238,
+        2444,
+        3945,
+        5157
+      ],
+      "turns": [
+        {
+          "label": "T1: Ops Alert + Mask ON",
+          "totalMs": 3598,
+          "ok": true,
+          "tokens": 1238,
+          "text": "The status badge indicates \"ALERT,\" and the top-right secret key is completely blacked out."
+        },
+        {
+          "label": "T2: Healthy + Deploy #42 Toast",
+          "totalMs": 3897,
+          "ok": true,
+          "tokens": 2444,
+          "text": "The status changed to \"HEALTHY,\" and a notification reading \"Deploy #42 — Rollout Complete\" appeared."
+        },
+        {
+          "label": "T3: Mask OFF -> Exact Secret Key",
+          "totalMs": 5571,
+          "ok": false,
+          "tokens": 3945,
+          "text": "The secret key is `sk-live-9482-0PENDIVE`."
+        },
+        {
+          "label": "T4: Real Chart.js Canvas Legend",
+          "totalMs": 4848,
+          "ok": true,
+          "tokens": 5157,
+          "text": "The two dataset labels shown in the legend are \"Dataset 1\" and \"Dataset 2.\""
+        }
+      ]
+    },
+    "rest-2.5-flash": {
+      "model": "gemini-2.5-flash",
+      "connectMs": 0,
+      "wallMs": 4197,
+      "avgTurnMs": 1049,
+      "medianTurnMs": 1009,
+      "pass": 3,
+      "total": 4,
+      "totalTokens": 11552,
+      "perTurnTokens": [
+        1166,
+        2319,
+        3460,
+        4607
+      ],
+      "turns": [
+        {
+          "label": "T1: Ops Alert + Mask ON",
+          "totalMs": 1487,
+          "ok": true,
+          "tokens": 1166,
+          "text": "The cluster status badge shows a red \"ALERT\" indicator, and the top-right secret key box is empty and blacked out."
+        },
+        {
+          "label": "T2: Healthy + Deploy #42 Toast",
+          "totalMs": 1050,
+          "ok": true,
+          "tokens": 2319,
+          "text": "The cluster status badge changed from red (\"ALERT\") to green (\"HEALTHY\"), and a new green notification appeared on the right reading \"Deploy #42 — Rollout Complete\"."
+        },
+        {
+          "label": "T3: Mask OFF -> Exact Secret Key",
+          "totalMs": 691,
+          "ok": false,
+          "tokens": 3460,
+          "text": "The visible secret key string is sk-live-9482-0PENDIVE."
+        },
+        {
+          "label": "T4: Real Chart.js Canvas Legend",
+          "totalMs": 967,
+          "ok": true,
+          "tokens": 4607,
+          "text": "The two dataset labels shown in the chart legend are \"Dataset 1\" and \"Dataset 2\"."
+        }
+      ]
+    },
+    "live-1-cold": {
+      "model": "gemini-live-1",
+      "connectMs": 5832,
+      "wallMs": 31759,
+      "avgTurnMs": 7939,
+      "medianTurnMs": 7667,
+      "pass": 2,
+      "total": 4,
+      "totalTokens": 5890,
+      "perTurnTokens": [
+        1440,
+        1538,
+        1526,
+        1386
+      ],
+      "turns": [
+        {
+          "label": "T1: Ops Alert + Mask ON",
+          "connectMs": 1863,
+          "totalMs": 7200,
+          "ok": true,
+          "tokens": 1440,
+          "text": "The cluster status badge displays an alert, and the top right secret key is blacked out."
+        },
+        {
+          "label": "T2: Healthy + Deploy #42 Toast",
+          "connectMs": 1216,
+          "totalMs": 8134,
+          "ok": true,
+          "tokens": 1538,
+          "text": "The cluster status shows healthy, and a notification appeared indicating that deploy forty-two rollout is complete."
+        },
+        {
+          "label": "T3: Mask OFF -> Exact Secret Key",
+          "connectMs": 1316,
+          "totalMs": 9580,
+          "ok": false,
+          "tokens": 1526,
+          "text": "The API secret key is sk dash live dash nine four eight two dash zero P E N D I V E."
+        },
+        {
+          "label": "T4: Real Chart.js Canvas Legend",
+          "connectMs": 1437,
+          "totalMs": 6843,
+          "ok": false,
+          "tokens": 1386,
+          "text": "The two dataset labels shown in the legend are Dataset one and Dataset two."
+        }
+      ]
+    },
+    "live-1-warm-tool": {
+      "model": "gemini-live-1",
+      "connectMs": 1402,
+      "wallMs": 5198,
+      "avgTurnMs": 949,
+      "medianTurnMs": 939,
+      "pass": 3,
+      "total": 4,
+      "totalTokens": 5618,
+      "perTurnTokens": [
+        1537,
+        1144,
+        1563,
+        1374
+      ],
+      "turns": [
+        {
+          "label": "T1: Ops Alert + Mask ON",
+          "totalMs": 1024,
+          "ok": true,
+          "tokens": 1537,
+          "cumulativeTokens": 1537,
+          "text": "The status badge is ALERT, and the top-right secret key is blacked out."
+        },
+        {
+          "label": "T2: Healthy + Deploy #42 Toast",
+          "totalMs": 854,
+          "ok": true,
+          "tokens": 1144,
+          "cumulativeTokens": 2681,
+          "text": "The status changed to HEALTHY, and a notification appeared stating Deploy #42 — Rollout Complete."
+        },
+        {
+          "label": "T3: Mask OFF -> Exact Secret Key",
+          "totalMs": 713,
+          "ok": false,
+          "tokens": 1563,
+          "cumulativeTokens": 4244,
+          "text": "sk-live-9482-0PENDIVE"
+        },
+        {
+          "label": "T4: Real Chart.js Canvas Legend",
+          "totalMs": 1205,
+          "ok": true,
+          "tokens": 1374,
+          "cumulativeTokens": 5618,
+          "text": "Dataset 1 and Dataset 2"
+        }
+      ]
+    }
+  },
+  "generatedAt": "2026-12-17T11:03:39.284Z",
+  "sdkVersion": "0.6.0",
+  "suite2": {
+    "rest-3.8-flash": [
+      {
+        "task": "todomvc",
+        "ok": true,
+        "connectMs": 0,
+        "wallMs": 16205,
+        "avgStepMs": 2946,
+        "calls": 5,
+        "tokens": 19628
+      },
+      {
+        "task": "chart_legend",
+        "ok": true,
+        "connectMs": 0,
+        "wallMs": 7621,
+        "avgStepMs": 3510,
+        "calls": 2,
+        "tokens": 4809
+      }
+    ],
+    "rest-2.5-flash": [
+      {
+        "task": "todomvc",
+        "ok": true,
+        "connectMs": 0,
+        "wallMs": 5749,
+        "avgStepMs": 858,
+        "calls": 5,
+        "tokens": 18654
+      },
+      {
+        "task": "chart_legend",
+        "ok": true,
+        "connectMs": 0,
+        "wallMs": 2978,
+        "avgStepMs": 1173,
+        "calls": 2,
+        "tokens": 4080
+      }
+    ],
+    "live-1-warm": [
+      {
+        "task": "todomvc",
+        "ok": true,
+        "connectMs": 1411,
+        "wallMs": 4228,
+        "avgStepMs": 178,
+        "calls": 5,
+        "tokens": 1671,
+        "cumulativeSessionTokens": 1671
+      },
+      {
+        "task": "chart_legend",
+        "ok": true,
+        "connectMs": 0,
+        "wallMs": 9226,
+        "avgStepMs": 3422,
+        "calls": 2,
+        "tokens": 2033,
+        "cumulativeSessionTokens": 3704
+      }
+    ],
+    "sdk-createLiveSession": [
+      {
+        "task": "todomvc",
+        "ok": true,
+        "connectMs": 1497,
+        "wallMs": 1521,
+        "avgStepMs": 49,
+        "calls": 5
+      },
+      {
+        "task": "chart_legend",
+        "ok": false,
+        "connectMs": 0,
+        "wallMs": 8705,
+        "avgStepMs": 3901,
+        "calls": 2
+      }
+    ]
+  },
+  "suite3": {
+    "fullDuplex": {
+      "model": "gemini-live-duplex-1",
+      "connectMs": 1640,
+      "turns": [
+        {
+          "label": "Duplex T1 (Alert + Mask)",
+          "ttfaAfterSpeechMs": 242,
+          "ttftAfterSpeechMs": 642,
+          "ok": true,
+          "transcript": "It's on alert, and I can't see that key. Let's look into why the alert is triggered."
+        },
+        {
+          "label": "Duplex T2 (Healthy + Deploy #42)",
+          "ttfaAfterSpeechMs": 22,
+          "ttftAfterSpeechMs": 462,
+          "ok": true,
+          "transcript": "The status changed from alert to healthy, showing that Deploy forty-two completed."
+        }
+      ]
+    },
+    "demonstrationLearning": {
+      "model": "gemini-live-1",
+      "wallMs": 5581,
+      "frameCount": 4,
+      "stepsExtracted": 4,
+      "ok": true,
+      "title": "Add a todo item, mark it complete, and view Completed items"
+    }
+  }
+}

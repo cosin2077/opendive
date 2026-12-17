@@ -1,0 +1,68 @@
+{
+  "generatedAt": "2026-12-16T08:55:34.598Z",
+  "model": "gemini-3.8-flash",
+  "duoflowVersion": "0.99.10",
+  "totalTrials": 48,
+  "overall": {
+    "computer-use": {
+      "trials": 12,
+      "passed": 4,
+      "passRate": 0.3333,
+      "avgWallMs": 65957,
+      "medianWallMs": 76737,
+      "passAvgWallMs": 38916,
+      "totalRequests": 58,
+      "totalTools": 48,
+      "totalModelScreenshots": 0,
+      "totalAttachedImages": 57,
+      "totalAttachedKB": 5512.9,
+      "totalTokens": 440021,
+      "instantCount": 0
+    },
+    "browser-use": {
+      "trials": 12,
+      "passed": 10,
+      "passRate": 0.8333,
+      "avgWallMs": 37606,
+      "medianWallMs": 29654,
+      "passAvgWallMs": 29541,
+      "totalRequests": 87,
+      "totalTools": 76,
+      "totalModelScreenshots": 9,
+      "totalAttachedImages": 0,
+      "totalAttachedKB": 0,
+      "totalTokens": 826865,
+      "instantCount": 0
+    },
+    "freefall": {
+      "trials": 12,
+      "passed": 8,
+      "passRate": 0.6667,
+      "avgWallMs": 40595,
+      "medianWallMs": 24553,
+      "passAvgWallMs": 18570,
+      "totalRequests": 73,
+      "totalTools": 64,
+      "totalModelScreenshots": 6,
+      "totalAttachedImages": 21,
+      "totalAttachedKB": 2279.9,
+      "totalTokens": 612778,
+      "instantCount": 0
+    },
+    "opendive": {
+      "trials": 12,
+      "passed": 10,
+      "passRate": 0.8333,
+      "avgWallMs": 33816,
+      "medianWallMs": 27935,
+      "passAvgWallMs": 22539,
+      "totalRequests": 65,
+      "totalTools": 62,
+      "totalModelScreenshots": 1,
+      "totalAttachedImages": 19,
+      "totalAttachedKB": 1436.2,
+      "totalTokens": 598089,
+      "instantCount": 3
+    }
+  }
+}

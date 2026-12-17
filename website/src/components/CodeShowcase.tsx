@@ -4,46 +4,54 @@ import type { Locale } from "../lib/docs";
 
 function snippets(zh: boolean) {
     return {
-        local: {
-            title: zh ? "本地检测" : "Local changes",
-            hint: zh ? "用 Node.js 22+ 安装 @opendive/stream，保存为 demo.mjs 并运行 node demo.mjs。中间像素变红，输出的变化区域从 x = 1 开始。无需密钥。"
-                : "Install @opendive/stream with Node.js 22+, save as demo.mjs and run node demo.mjs. The middle pixel turns red, so the changed region starts at x = 1. No key needed.",
-            code: `import { createFrameDiffer } from '@opendive/stream'
-
-const diff = createFrameDiffer()
-const frame = { width: 3, height: 1, rgba: new Uint8ClampedArray(12) }
-frame.rgba.fill(255)
-diff.compute(frame)?.commitBaseline()
-frame.rgba.set([255, 0, 0, 255], 4)
-console.log(diff.compute(frame)?.rect)`,
-        },
-        vision: {
-            title: "Live",
-            hint: zh ? "手动开启后，Live 可以看画面并请求翻页。示例需要源码版 SDK、用户授权的视频轨和宿主回调。停止时释放视频轨。"
-                : "Start Live manually to let it see the slides and request a page turn. This snippet requires a source build, an authorized track and host callbacks. Release the track on stop.",
+        live: {
+            title: zh ? "实时视频流 Live" : "Manual Live",
+            hint: zh
+                ? "按需开启单连接持久视频流，绑定宿主工具与本地隐私遮罩。平时仍用你原本的主模型，开启 Live 后视觉流即可边看边操作。"
+                : "Open a single persistent Gemini Live video session with scoped host tools and local privacy masks. Keep your primary agent for everything else.",
             code: `import { createLiveSession } from '@opendive/stream/live'
 import { attachVideo } from '@opendive/stream/browser'
 
 const live = createLiveSession({
-  sourceId: String(tabId), apiKey, masks,
+  sourceId: String(tabId),
+  apiKey,
+  masks, // redact sensitive regions locally before frames leave
   tools: [{
-    name: 'advance_slide',
-    description: 'Go to the next slide in this presentation.',
-    parameters: { type: 'object', properties: {} },
-    execute: (_, { sourceId, signal }) =>
-      host.approveAndAdvance(sourceId, signal)
+    name: 'click_at',
+    description: 'Click a visible target on the bound page.',
+    parameters: { type: 'object', properties: { gx: { type: 'number' }, gy: { type: 'number' } } },
+    execute: (args, { sourceId, signal }) => host.approveAndClick(sourceId, args, signal)
   }],
   onEvent: event => host.render(event)
 })
 
 await live.start()
 await attachVideo(live.stream, videoTrack)
-live.send('${zh ? "翻到下一页，读出标题。" : "Advance one slide and read the title."}', { withNextFrame: true })`,
+live.send('${zh ? "筛选 1500 港币以内含早餐的海景酒店，并打开第一家。" : "Filter sea-view hotels under HK$1500 with breakfast, then open the #1 result."}', { withNextFrame: true })`,
+        },
+        demo: {
+            title: zh ? "录屏学流程" : "Learn from Demo",
+            hint: zh
+                ? "把用户示范操作录下来的画面帧交给 learnFromDemonstration，只读输出有序步骤草稿，绝不执行副作用动作。"
+                : "Feed recorded frames from a user walkthrough into learnFromDemonstration to extract an ordered reusable step draft — strictly read-only.",
+            code: `import { learnFromDemonstration } from '@opendive/stream/live'
+
+const draft = await learnFromDemonstration({
+  apiKey,
+  recording, // frames captured locally while user demonstrates
+  goal: '${zh ? "提取用户新增待办、勾选完成并筛选已完成列表的可复用步骤。" : "Extract the reusable workflow steps shown in this walkthrough."}'
+})
+
+console.log(draft.title)
+for (const step of draft.steps) {
+  console.log(\`- \${step.action} -> \${step.target} (expect: \${step.expected})\`)
+}`,
         },
         mcp: {
-            title: zh ? "浏览器工具" : "Browser tools",
-            hint: zh ? "在项目内安装 SDK 和 playwright-core，准备 Chromium，再将以下配置加入支持 mcpServers 的客户端。按实际路径替换占位符。"
-                : "Install the SDK and playwright-core locally and provide Chromium. For clients that use mcpServers, replace the example paths with your own.",
+            title: zh ? "MCP（给 Coding Agent）" : "MCP (Coding Agents)",
+            hint: zh
+                ? "给 Claude Code、Codex、Antigravity 或 Cursor 挂上 OpenDive MCP，提供 DOM 优先 + Canvas/ROI 视觉按需介入 + SafetyGate 安全门控。"
+                : "Connect OpenDive MCP to Claude Code, Codex, Antigravity, or Cursor for DOM-first observation with on-demand ROI/grid vision and SafetyGate.",
             code: `{
   "mcpServers": {
     "opendive": {
@@ -54,6 +62,21 @@ live.send('${zh ? "翻到下一页，读出标题。" : "Advance one slide and r
   }
 }`,
         },
+        local: {
+            title: zh ? "底层帧差分" : "Local Frame Diff",
+            hint: zh
+                ? "零依赖纯 TypeScript，无需 API Key。在本地以亚毫秒级速度检测色度变化与 ROI 区域，过滤闪烁光标，静止画面零传输。"
+                : "Zero-dependency TypeScript with no API key required. Sub-millisecond chromatic diffing and ROI cropping skip idle frames and blinking carets.",
+            code: `import { createFrameDiffer } from '@opendive/stream'
+
+const diff = createFrameDiffer()
+const frame = { width: 3, height: 1, rgba: new Uint8ClampedArray(12) }
+frame.rgba.fill(255)
+diff.compute(frame)?.commitBaseline()
+
+frame.rgba.set([255, 0, 0, 255], 4)
+console.log(diff.compute(frame)?.rect) // { x: 1, y: 0, width: 1, height: 1 }`,
+        },
     };
 }
 
@@ -62,7 +85,7 @@ type SnippetKey = keyof ReturnType<typeof snippets>;
 export function CodeShowcase({ locale }: { locale: Locale }) {
     const isZh = locale === "zh";
     const samples = snippets(isZh);
-    const [active, setActive] = useState<SnippetKey>("local");
+    const [active, setActive] = useState<SnippetKey>("live");
     const [copied, setCopied] = useState(false);
 
     const handleCopy = async () => {
@@ -81,11 +104,12 @@ export function CodeShowcase({ locale }: { locale: Locale }) {
                         {isZh ? "接入方式" : "Integration"}
                     </div>
                     <h2 className="mt-2 text-3xl font-semibold tracking-[-0.03em] text-slate-950 dark:text-white sm:text-4xl">
-                        {isZh ? "让 Agent 看画面，也能动手操作" : "Give Live the tools it needs."}
+                        {isZh ? "保留你的主模型，按需插上实时视频流" : "Keep your primary model. Plug in live vision on demand."}
                     </h2>
                     <p className="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-slate-300">
-                        {isZh ? "平时照常使用你的 Agent。手动开启 Live 后，视觉模型能边看边操作。哪些工具可以用、哪些动作要确认，由你的应用决定。"
-                            : "Keep your usual agent until you start Live. The vision model can then request actions as the screen changes. Your app controls the tools and approvals."}
+                        {isZh
+                            ? "既可以作为持久视频流会话给浏览器 Agent 使用，也可以录屏学步骤，或通过 MCP 直接接入 Claude Code / Codex。开放哪些工具、何时需要人工确认，完全由宿主掌控。"
+                            : "Attach a persistent video session to your browser agent, extract workflows from recordings, or expose hybrid vision over MCP. Your host always owns tool permissions and approvals."}
                     </p>
                 </div>
 
@@ -97,7 +121,10 @@ export function CodeShowcase({ locale }: { locale: Locale }) {
                                     key={key}
                                     type="button"
                                     aria-pressed={active === key}
-                                    onClick={() => { setActive(key); setCopied(false); }}
+                                    onClick={() => {
+                                        setActive(key);
+                                        setCopied(false);
+                                    }}
                                     className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition ${
                                         active === key
                                             ? "bg-white text-slate-950 shadow-2xs ring-1 ring-slate-900/10 dark:bg-[#191b22] dark:text-white dark:ring-white/10"
@@ -122,7 +149,10 @@ export function CodeShowcase({ locale }: { locale: Locale }) {
                         <code>{samples[active].code}</code>
                     </pre>
                 </div>
-                <a className="mt-5 inline-block text-sm font-medium text-indigo-700 dark:text-indigo-300" href={(isZh ? "/zh" : "") + "/docs/" + (active === "mcp" ? "mcp-guide" : "getting-started")}>
+                <a
+                    className="mt-5 inline-block text-sm font-medium text-indigo-700 dark:text-indigo-300"
+                    href={(isZh ? "/zh" : "") + "/docs/" + (active === "mcp" ? "mcp-guide" : "getting-started")}
+                >
                     {isZh ? "查看完整接入指南 →" : "Read the integration guide →"}
                 </a>
             </div>

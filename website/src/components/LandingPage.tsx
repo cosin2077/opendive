@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, FileCode2, Github, Radio } from "lucide-react";
+import { ArrowRight, BookOpen, FileCode2, Github, Play, Radio } from "lucide-react";
 import type { Locale, SearchIndexItem } from "../lib/docs";
 import { BenchmarkExplorer } from "./BenchmarkExplorer";
 import { BentoFeatures } from "./BentoFeatures";
@@ -44,25 +44,32 @@ export function LandingPage({ locale, currentPath, searchIndex }: LandingPagePro
                     <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_100%,rgba(94,106,210,0.11),transparent_70%)] dark:bg-[radial-gradient(ellipse_60%_50%_at_50%_100%,rgba(94,106,210,0.22),transparent_70%)]" />
                     <div className="relative mx-auto max-w-3xl px-4 text-center sm:px-6">
                         <h2 className="hero-headline-gradient text-3xl font-semibold tracking-[-0.03em] sm:text-5xl">
-                            {isZh ? "画个形状，问问 AI 看到了什么" : "Draw a shape. Ask what’s on the board."}
+                            {isZh ? "无需密钥，先看影院级实战演练" : "Watch it work live — no key required."}
                         </h2>
                         <p className="mx-auto mt-4 max-w-xl text-[15.5px] leading-relaxed text-slate-600 dark:text-[#8a8f98]">
                             {isZh
-                                ? "打开 Live Studio，选择 Gemini Live 1 就能打字提问。你分享的画面和问题会发送给 Google，需使用自己的 Gemini API Key，可能产生费用。"
-                                : "Select Gemini Live 1 in Live Studio to ask in text. Shared frames and questions go to Google using your own Gemini API key. Usage charges may apply."}
+                                ? "在 Live Studio 里直接一键播放 12 步酒店找房与 15 步海报排版；准备好后，填入自己的 Gemini API Key 即可实测真实网页、屏幕共享与全双工语音打断。"
+                                : "Play the 12-step hotel search and 15-step poster restyle right in Live Studio with zero setup — or bring your Gemini API key to test live screens and full-duplex voice."}
                         </p>
                         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                             <a
-                                href={isZh ? "/zh/studio" : "/studio"}
+                                href={isZh ? "/zh/studio?scene=hotel&demo=1" : "/studio?scene=hotel&demo=1"}
                                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-[14px] font-medium text-white shadow-sm transition hover:bg-slate-800 dark:bg-[#f7f8f8] dark:text-[#08090a] dark:hover:bg-white"
                             >
-                                <Radio className="h-4 w-4 text-emerald-400 dark:text-emerald-600" />
-                                <span>{isZh ? "打开 Live Studio" : "Launch Live Studio"}</span>
+                                <Play className="h-3.5 w-3.5 fill-current text-emerald-400 dark:text-emerald-600" />
+                                <span>{isZh ? "免 Key 观看影院 Demo" : "Watch Keyless Demo"}</span>
                                 <ArrowRight className="h-3.5 w-3.5" />
                             </a>
                             <a
-                                href={isZh ? "/zh/docs/getting-started" : "/docs/getting-started"}
+                                href={isZh ? "/zh/studio" : "/studio"}
                                 className="inline-flex items-center gap-2 rounded-lg border border-slate-900/12 bg-white px-5 py-2.5 text-[14px] font-medium text-slate-900 shadow-2xs transition hover:border-slate-900/25 hover:bg-slate-50 dark:border-white/15 dark:bg-white/[0.05] dark:text-white dark:shadow-none dark:hover:border-white/25 dark:hover:bg-white/[0.1]"
+                            >
+                                <Radio className="h-4 w-4 text-indigo-600 dark:text-[#818cf8]" />
+                                <span>{isZh ? "打开 Live Studio" : "Launch Live Studio"}</span>
+                            </a>
+                            <a
+                                href={isZh ? "/zh/docs/getting-started" : "/docs/getting-started"}
+                                className="inline-flex items-center gap-2 rounded-lg border border-slate-900/12 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-900 shadow-2xs transition hover:border-slate-900/25 hover:bg-slate-50 dark:border-white/15 dark:bg-white/[0.05] dark:text-white dark:shadow-none dark:hover:border-white/25 dark:hover:bg-white/[0.1]"
                             >
                                 <BookOpen className="h-4 w-4" />
                                 <span>{isZh ? "阅读文档" : "Read Docs"}</span>
@@ -96,7 +103,7 @@ export function LandingPage({ locale, currentPath, searchIndex }: LandingPagePro
                         <span>
                             {isZh
                                 ? "为 AI Agent 提供实时视觉能力 · MIT 许可"
-                                : "Real-time vision for AI agents · MIT License · MIT License"}
+                                : "Real-time vision for AI agents · MIT License"}
                         </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-5">

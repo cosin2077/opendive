@@ -1907,6 +1907,43 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         [apiKey, connState, demoState, model, stageMode, startDemoPlayback, startLiveSession, stopDemoPlayback, stopExternalMedia, transport],
     );
 
+    // --- Deep-link URL Support (?scene=hotel|poster|sketch|dashboard&demo=1) ---
+    const deepLinkAppliedRef = useRef(false);
+    useEffect(() => {
+        if (deepLinkAppliedRef.current || typeof window === "undefined") return;
+        deepLinkAppliedRef.current = true;
+        const params = new URLSearchParams(window.location.search);
+        const rawScene = (params.get("scene") ?? params.get("mode") ?? "").toLowerCase().trim();
+        const sceneAliases: Record<string, StageMode> = {
+            hotel: "hotel",
+            map: "hotel",
+            poster: "poster",
+            sketch: "sketch",
+            draw: "sketch",
+            dashboard: "dashboard",
+            ops: "dashboard",
+            screen: "screen",
+            camera: "camera",
+        };
+        const targetScene = sceneAliases[rawScene];
+        const wantsDemo = params.get("demo") === "1" || params.get("demo") === "true";
+
+        if (wantsDemo) {
+            const demoTarget: StageMode =
+                targetScene && targetScene !== "screen" && targetScene !== "camera"
+                    ? targetScene
+                    : "hotel";
+            const timer = window.setTimeout(() => {
+                void startDemoPlayback(demoTarget);
+            }, 120);
+            return () => window.clearTimeout(timer);
+        }
+
+        if (targetScene && targetScene !== stageModeRef.current) {
+            switchStageMode(targetScene);
+        }
+    }, [switchStageMode, startDemoPlayback]);
+
     const handleSelectModel = (nextModel: string) => {
         if (connState !== "idle") return;
         setModel(nextModel);
@@ -2101,6 +2138,77 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const hasUserPrompt = messages.some((m) => m.role === "user");
     const toolStepCount = messages.filter((m) => m.role === "tool").length;
 
+    const renderDemoHoverCard = (placement: "bottom-right" | "top-left" | "top-left-compact") => {
+        const posClass =
+            placement === "bottom-right"
+                ? "right-0 top-full w-80 pt-2 translate-y-1"
+                : placement === "top-left"
+                  ? "bottom-full left-0 w-80 pb-2 -translate-y-1"
+                  : "bottom-full left-0 w-72 pb-2 -translate-y-1";
+        return (
+            <div
+                role="tooltip"
+                className={`pointer-events-none invisible absolute z-50 opacity-0 transition-all duration-150 group-hover/demo:pointer-events-auto group-hover/demo:visible group-hover/demo:translate-y-0 group-hover/demo:opacity-100 ${posClass}`}
+            >
+                <div
+                    className={`rounded-xl border p-3.5 text-left text-[12px] leading-relaxed ${
+                        focusMode
+                            ? "border-white/15 bg-[#121722] text-slate-200 shadow-2xl shadow-black/70"
+                            : "border-slate-900/12 bg-white text-slate-600 shadow-xl shadow-slate-900/12 dark:border-white/15 dark:bg-[#12141a] dark:text-slate-300 dark:shadow-black/60"
+                    }`}
+                >
+                    <div
+                        className={`mb-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold ${
+                            focusMode ? "text-emerald-300" : "text-emerald-700 dark:text-emerald-300"
+                        }`}
+                    >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        <span>{isZh ? "关于 Demo 模式" : "About Demo Mode"}</span>
+                    </div>
+                    <p className={focusMode ? "text-slate-100" : "text-slate-800 dark:text-slate-100"}>
+                        {isZh
+                            ? "Demo 模式是实机录制，以正常速度演示的。"
+                            : "Demo Mode is recorded from a real run and replayed at normal (1x) speed."}
+                    </p>
+                    <p className="mt-1.5">
+                        {isZh
+                            ? "如果想亲自体验，可以输入 Gemini API Key 亲自体验。API Key 保存在浏览器端，随时可以清除。"
+                            : "To try it yourself, enter a Gemini API key. Your key stays in your browser and can be cleared anytime."}
+                    </p>
+                    <div
+                        className={`mt-2.5 flex items-center justify-between border-t pt-2 text-[11px] ${
+                            focusMode ? "border-white/10" : "border-slate-900/[0.08] dark:border-white/10"
+                        }`}
+                    >
+                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                            <Shield className="h-3 w-3 shrink-0" />
+                            <span>{isZh ? "仅存本机浏览器" : "Browser-only key"}</span>
+                        </span>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setKeyDraft(apiKey);
+                                setKeyModalOpen(true);
+                            }}
+                            className={`font-medium transition hover:underline ${
+                                focusMode ? "text-indigo-300 hover:text-indigo-200" : "text-indigo-600 dark:text-indigo-400"
+                            }`}
+                        >
+                            {apiKey
+                                ? isZh
+                                    ? "管理 / 清除 Key"
+                                    : "Manage / clear key"
+                                : isZh
+                                  ? "输入 API Key →"
+                                  : "Enter API key →"}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
     return (
         <div
             className={
@@ -2277,39 +2385,42 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         )}
 
                         {/* Keyless Demo Mode CTA */}
-                        {connState === "idle" &&
-                            (demoState === "playing" ? (
-                                <button
-                                    type="button"
-                                    onClick={() => stopDemoPlayback(false)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[12px] font-medium text-amber-200 transition hover:bg-amber-500/30"
-                                >
-                                    <Square className="h-3 w-3 fill-current" />
-                                    <span>{isZh ? "停止演示" : "Stop Demo"}</span>
-                                </button>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => void startDemoPlayback()}
-                                    title={isZh ? "无需 API Key，立即在影院大屏播放真实 AI 网页操作演示" : "No API key needed — replay a real interactive AI workflow"}
-                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition ${
-                                        focusMode
-                                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
-                                            : "border-emerald-500/35 bg-emerald-500/[0.08] text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
-                                    }`}
-                                >
-                                    {demoState === "done" ? <RotateCcw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-                                    <span>
-                                        {demoState === "done"
-                                            ? isZh
-                                                ? "重播演示"
-                                                : "Replay Demo"
-                                            : isZh
-                                              ? "Demo 演示"
-                                              : "Demo"}
-                                    </span>
-                                </button>
-                            ))}
+                        {connState === "idle" && (
+                            <div className="group/demo relative">
+                                {demoState === "playing" ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => stopDemoPlayback(false)}
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[12px] font-medium text-amber-200 transition hover:bg-amber-500/30"
+                                    >
+                                        <Square className="h-3 w-3 fill-current" />
+                                        <span>{isZh ? "停止演示" : "Stop Demo"}</span>
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => void startDemoPlayback()}
+                                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition ${
+                                            focusMode
+                                                ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                                                : "border-emerald-500/35 bg-emerald-500/[0.08] text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                        }`}
+                                    >
+                                        {demoState === "done" ? <RotateCcw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+                                        <span>
+                                            {demoState === "done"
+                                                ? isZh
+                                                    ? "重播演示"
+                                                    : "Replay Demo"
+                                                : isZh
+                                                  ? "Demo 演示"
+                                                  : "Demo"}
+                                        </span>
+                                    </button>
+                                )}
+                                {renderDemoHoverCard("bottom-right")}
+                            </div>
+                        )}
 
                         {/* Unified Settings Gear Popover (Model + Voice + Transport + Key + Focus options) */}
                         <div ref={advancedPopoverRef} className="relative">
@@ -2913,10 +3024,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         {demoState !== "idle" && connState === "idle" ? (
                             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-emerald-400/25 bg-[#121722]/95 px-3 py-2 shadow-2xl shadow-black/60 backdrop-blur-xl">
                                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200">
-                                        <span className={`h-2 w-2 rounded-full bg-emerald-400 ${demoState === "playing" ? "animate-pulse" : ""}`} />
-                                        {isZh ? "免 Key 演示" : "Keyless Demo"}
-                                    </span>
+                                    <div className="group/demo relative shrink-0">
+                                        <span className="inline-flex cursor-help items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200">
+                                            <span className={`h-2 w-2 rounded-full bg-emerald-400 ${demoState === "playing" ? "animate-pulse" : ""}`} />
+                                            {isZh ? "免 Key 演示" : "Keyless Demo"}
+                                        </span>
+                                        {renderDemoHoverCard("top-left")}
+                                    </div>
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-2 text-[12px] text-slate-100">
                                             <span className="truncate font-medium">
@@ -3343,14 +3457,17 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 </p>
                                 {connState === "idle" && (
                                     <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                                        <button
-                                            type="button"
-                                            onClick={() => void startDemoPlayback(webMode ? stageMode : "hotel")}
-                                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-2 text-[12.5px] font-medium text-emerald-700 transition hover:bg-emerald-500/20 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
-                                        >
-                                            <Play className="h-3.5 w-3.5 fill-current" />
-                                            <span>{isZh ? "免 Key 播放 Demo 演示" : "Play Keyless Demo"}</span>
-                                        </button>
+                                        <div className="group/demo relative">
+                                            <button
+                                                type="button"
+                                                onClick={() => void startDemoPlayback(webMode ? stageMode : "hotel")}
+                                                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-2 text-[12.5px] font-medium text-emerald-700 transition hover:bg-emerald-500/20 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                            >
+                                                <Play className="h-3.5 w-3.5 fill-current" />
+                                                <span>{isZh ? "免 Key 播放 Demo 演示" : "Play Keyless Demo"}</span>
+                                            </button>
+                                            {renderDemoHoverCard("top-left-compact")}
+                                        </div>
                                         <button
                                             type="button"
                                             onClick={() => (apiKey ? void startLiveSession() : setKeyModalOpen(true))}
