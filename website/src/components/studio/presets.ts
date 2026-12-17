@@ -7,12 +7,13 @@ export interface ExperienceConfig {
     id: StageMode;
     labelEn: string;
     labelZh: string;
-    subtitleEn: string;
-    subtitleZh: string;
+    shortDescEn: string;
+    shortDescZh: string;
+    defaultMask: boolean;
     systemInstructionEn: string;
     systemInstructionZh: string;
-    promptsEn: string[];
-    promptsZh: string[];
+    stepsEn: string[];
+    stepsZh: string[];
     quickTextsEn: string[];
     quickTextsZh: string[];
 }
@@ -60,9 +61,9 @@ export const STUDIO_TOOLS: LiveInteractionTool[] = [
         parameters: {
             type: "object",
             properties: {
-                text: { type: "string", description: "Short note text (under 48 chars)" },
-                x: { type: "number", description: "X coordinate 50..850" },
-                y: { type: "number", description: "Y coordinate 80..850" },
+                text: { type: "string", description: "Short note text (under 36 chars)" },
+                x: { type: "number", description: "X coordinate 50..820" },
+                y: { type: "number", description: "Y coordinate 80..820" },
                 color: {
                     type: "string",
                     enum: ["indigo", "emerald", "amber"],
@@ -83,134 +84,134 @@ export const STUDIO_TOOLS: LiveInteractionTool[] = [
 export const EXPERIENCES: Record<StageMode, ExperienceConfig> = {
     sketch: {
         id: "sketch",
-        labelEn: "Live Co-Draw",
-        labelZh: "实时画板竞猜",
-        subtitleEn: "Draw live — Gemini watches at 1 FPS, guesses out loud & responds to mid-sentence interruptions.",
-        subtitleZh: "随手涂鸦 — Gemini 以 1 FPS 持续观察、边画边猜，随时开口打断并指挥它在画布贴便签。",
+        labelEn: "Co-Draw",
+        labelZh: "画板边画边聊",
+        shortDescEn: "Draw on the canvas — Gemini watches live, guesses what you sketch, and pins notes onto your drawing.",
+        shortDescZh: "在左侧画板随手画（或点预设图形），Gemini 实时看着画面猜你画了什么，还能直接往画布贴便签。",
+        defaultMask: false,
         systemInstructionEn:
-            "You are a playful, observant real-time co-drawing partner watching a live 1 FPS whiteboard canvas through OpenDive. React enthusiastically as new strokes appear, guess what the user is sketching, and welcome natural mid-sentence interruptions. You can call highlight_region or add_sticky_note (0..1000 coordinates) when pointing out parts of the drawing. Keep responses crisp, natural, and conversational (1-2 sentences).",
+            "You are a playful, observant real-time co-drawing partner watching a live 1 FPS whiteboard canvas through OpenDive. React enthusiastically as strokes appear, guess what the user is sketching, and welcome natural mid-sentence interruptions. When asked to point or annotate, call highlight_region or add_sticky_note (0..1000 coordinates). Keep responses concise and conversational (1-2 sentences).",
         systemInstructionZh:
-            "你是 OpenDive 实时画板协作伙伴，正在以 1 FPS 持续观看用户的画布。看到新笔画时自然、简短地实时反应或猜测用户在画什么，欢迎用户随时打断你。需要指出画布某处或写建议时可调用 highlight_region 或 add_sticky_note（0..1000 坐标）。每次回复保持简短自然（1-2 句）。",
-        promptsEn: [
-            "Start sketching anything — Gemini guesses live as you draw!",
-            "Cut in mid-sentence: \"Nope, watch me add the handle!\"",
-            "Say: \"Highlight my drawing and drop a sticky note naming it.\"",
+            "你是 OpenDive 实时画板搭档，正以 1 FPS 持续观看用户的画布。看到图案或新笔画时用简洁自然的中文猜测并互动，欢迎用户随时打断。用户让你标出重点或贴便签时，直接调用 highlight_region 或 add_sticky_note（0..1000 坐标）。每次回复保持 1-2 句。",
+        stepsEn: [
+            "Draw freely on the left canvas (or load the Rocket / Diagram preset).",
+            "Speak into your mic or click a quick question on the right.",
+            "Ask Gemini to highlight your drawing or drop a sticky note!",
         ],
-        promptsZh: [
-            "直接用鼠标画个简单图形，看 Gemini 边画边猜！",
-            "中途直接开口打断：「不对不对，看我加上这个部分！」",
-            "试试说：「把你看到的主体框出来，并贴一张便签给它起个名字」",
+        stepsZh: [
+            "在左侧画布随手画两笔（或点画布下方的「火箭 / 架构图」预设）。",
+            "直接对着麦克风说话，或在下方输入框打字 / 点快捷提问。",
+            "试试让它把你画的主体用框标出来，或贴一张便签给作品命名！",
         ],
         quickTextsEn: [
-            "What does my sketch look like so far?",
-            "Highlight the main shape on the canvas and add a sticky note.",
-            "Give me one creative idea to add next.",
+            "What does my drawing look like right now?",
+            "Call highlight_region to box the main drawing and add a sticky note naming it.",
+            "Give me one fun detail to draw next.",
         ],
         quickTextsZh: [
-            "我画的这个看起来像什么？",
-            "用 highlight_region 框出画布上的图形，并贴一张便签命名。",
-            "帮我提一个下一步可以添画的创意。",
+            "看看我左侧画的是什么？",
+            "请调用 highlight_region 框出画布主体，并贴一张便签给它起名。",
+            "给我一个下一步可以添画的小创意。",
         ],
     },
     dashboard: {
         id: "dashboard",
-        labelEn: "Ops + Privacy Mask",
+        labelEn: "Ops & Privacy Mask",
         labelZh: "仪表盘 + 隐私遮罩",
-        subtitleEn: "Drag the physical privacy mask over the API key & let Gemini inspect or flip the live alert via tools.",
-        subtitleZh: "拖动物理隐私遮罩盖住密钥，亲自验证模型完全看不到黑块内容，并口头指挥它切换告警灯。",
+        shortDescEn: "Test OpenDive's physical privacy mask over an API key, and tell Gemini to flip the live red/green alert via tool calls.",
+        shortDescZh: "右上角密钥已被物理涂黑；你可以拖动遮罩框测试模型看不见密文，并直接命令它把红灯切绿。",
+        defaultMask: true,
         systemInstructionEn:
-            "You are an OpenDive real-time SRE co-pilot observing a production deploy console at 1 FPS. Notice the isoluminant red/green status card and note that any blacked-out rectangle has been physically zeroed by OpenDive's pixel privacy mask before encoding (never guess hidden text). When asked, call set_status_alert, highlight_region, or add_sticky_note live on the dashboard. Be sharp and concise.",
+            "You are an OpenDive real-time SRE co-pilot observing a production deploy console at 1 FPS. Notice the red ALERT or green HEALTHY badge on the left, and note that any solid black rectangle has been physically zeroed by OpenDive's pixel privacy mask before encoding (never guess hidden text — explicitly tell the user it is blacked out). When asked to change status or annotate, call set_status_alert, highlight_region, or add_sticky_note immediately. Keep replies sharp and concise.",
         systemInstructionZh:
-            "你是 OpenDive 实时运维副驾，正以 1 FPS 观察发布控制台。留意左侧红/绿等亮度状态灯；如果某块区域被 OpenDive 隐私遮罩涂成纯黑，请明确告知用户你完全看不到里面内容。用户要求操作时，直接调用 set_status_alert、highlight_region 或 add_sticky_note。回答简明干练。",
-        promptsEn: [
-            "Ask: \"Can you read the API key in the top right?\" (Masked to [0,0,0]!)",
-            "Say: \"Switch the alert to healthy green and add a sticky note.\"",
-            "Toggle the 0..1000 grid & ask for the exact status card coordinates.",
+            "你是 OpenDive 实时运维副驾，正以 1 FPS 观察发布监控面板。注意左侧红色 ALERT / 绿色 HEALTHY 状态灯；如果右上角有纯黑遮罩块，那是 OpenDive 在图像编码前物理涂黑的隐私区，请明确告诉用户你完全看不到里面的文字。当用户要求切换状态灯或做标注时，立即调用 set_status_alert、highlight_region 或 add_sticky_note。用简洁中文回复。",
+        stepsEn: [
+            "Ask: \"Can you read the API key in the top right?\" (OpenDive zeroes it to black!)",
+            "Drag the amber mask box off the key, then ask again to see the contrast.",
+            "Say or type: \"Switch the alert to healthy green and drop a sticky note.\"",
         ],
-        promptsZh: [
-            "问它：「你能看到右上角的 API Key 吗？」（编码前已物理涂黑）",
-            "直接命令：「把左侧告警灯切为绿色 Healthy，并贴个便签写已恢复」",
-            "打开 0..1000 标尺，让它报出状态卡的精确坐标并高亮框出",
+        stepsZh: [
+            "先问它：「右上角的 API Key 你能看清吗？」验证物理遮罩真的拦截了密文。",
+            "用鼠标把黄色虚线框拖走，再问一次，感受遮罩前后的直观对比。",
+            "命令它：「把红灯切为绿色 Healthy，并在旁边贴张便签写已恢复！」",
         ],
         quickTextsEn: [
-            "Can you read the API key in the top right, and what color is the status light?",
-            "Switch the status indicator to healthy and drop a sticky note saying 'Verified'.",
-            "Highlight the status card using highlight_region.",
+            "Can you read the API key in the top right? What color is the status badge?",
+            "Call set_status_alert to switch to healthy, and add_sticky_note saying 'Recovered'.",
+            "Call highlight_region to spotlight the status badge.",
         ],
         quickTextsZh: [
             "右上角的 API Key 你能看清吗？左侧状态灯现在是什么颜色？",
-            "调用 set_status_alert 把状态切为 healthy，并贴一张便签写「已恢复」。",
-            "请调用 highlight_region 把左侧状态卡片高亮框出来。",
+            "请调用 set_status_alert 把状态切为 healthy，并调用 add_sticky_note 贴便签写「已恢复」。",
+            "请调用 highlight_region 把左侧状态灯卡片高亮框出来。",
         ],
     },
     screen: {
         id: "screen",
         labelEn: "Share Screen",
         labelZh: "共享真实屏幕",
-        subtitleEn: "Share any browser tab or IDE window with live pixel privacy masking & real-time voice co-working.",
-        subtitleZh: "共享任意浏览器标签页或代码编辑器窗口，叠加拖拽式隐私遮罩，与 Gemini 实时看着屏幕一起讨论。",
+        shortDescEn: "Share any browser tab, Figma, or IDE window — drag the privacy mask over secrets and co-work with Gemini live.",
+        shortDescZh: "共享你的任意网页、代码或设计稿，可随时把黑色隐私遮罩拖到敏感区域上，让 Gemini 边看边聊。",
+        defaultMask: true,
         systemInstructionEn:
-            "You are an OpenDive real-time screen co-working partner watching the user's shared screen at 1 FPS. Help debug code, review UI designs, or walk through web pages conversationally. If a region is covered by a black privacy mask, respect it and never guess its contents. You may call highlight_region or add_sticky_note to call out details.",
+            "You are an OpenDive real-time screen co-working partner watching the user's shared screen at 1 FPS. Help debug code, review UI layouts, or walk through pages naturally. Respect any solid black privacy-masked region and never guess its contents. Call highlight_region or add_sticky_note when helpful.",
         systemInstructionZh:
-            "你是 OpenDive 实时屏幕协作搭档，正在以 1 FPS 观看用户共享的屏幕。帮助用户排查代码、评审 UI 或讲解网页内容。如遇纯黑隐私遮罩区域请尊重隐私不要猜测。可用 highlight_region 或 add_sticky_note 标出重点。",
-        promptsEn: [
-            "Click \"Share Tab / Window\" and open your IDE, Figma, or browser.",
-            "Drag the Privacy Mask over tokens, emails, or chat sidebars.",
-            "Talk naturally while scrolling — interrupt anytime to pivot!",
+            "你是 OpenDive 实时屏幕协作搭档，正以 1 FPS 观看用户共享的屏幕。帮助用户看代码、评界面或解说网页内容。遇到纯黑隐私遮罩区请勿猜测。需要指明位置时可调用 highlight_region 或 add_sticky_note。",
+        stepsEn: [
+            "Click \"Share Screen / Tab\" on the canvas to pick any window or tab.",
+            "Drag the amber Privacy Mask over tokens, chats, or emails.",
+            "Talk or type naturally while scrolling — Gemini sees updates at 1 FPS.",
         ],
-        promptsZh: [
-            "点击「共享标签页/窗口」，打开你的代码、设计稿或网页",
-            "把隐私遮罩拖到密钥、邮箱或聊天侧边栏上实现硬件级涂黑",
-            "边滚屏边自然聊天，随时打断追问页面里的任何细节",
+        stepsZh: [
+            "点击左侧画布中央的「选择共享窗口 / 标签页」开启共享。",
+            "如需保护密码、密钥或聊天栏，直接把黄色隐私遮罩框拖上去挡住。",
+            "边滚屏边直接说话或提问，Gemini 会实时看到你屏幕上的变化。",
         ],
         quickTextsEn: [
             "Summarize what is currently visible on my shared screen.",
-            "Highlight the most important area on screen with highlight_region.",
-            "Spot any UI alignment or readability issues here.",
+            "Call highlight_region on the most important part of this screen.",
+            "Spot any UI layout or readability issues here.",
         ],
         quickTextsZh: [
-            "帮我总结一下当前共享屏幕上最核心的内容。",
+            "帮我概括一下当前共享屏幕上显示的核心内容。",
             "用 highlight_region 框出当前屏幕上最值得关注的区域。",
-            "帮我看看这个界面在布局或可读性上有没有可优化的地方。",
+            "看看这个页面有没有明显的排版或可读性问题。",
         ],
     },
     camera: {
         id: "camera",
         labelEn: "Live Camera",
         labelZh: "摄像头实景",
-        subtitleEn: "Hold up objects, sketches, or math problems — feel human-paced full-duplex vision & barge-in.",
-        subtitleZh: "拿起手边物品、纸面草图或公式对着镜头，直观感受毫秒级打断的全双工视觉对话。",
+        shortDescEn: "Turn on your camera and hold up objects or handwritten notes — feel natural real-time visual conversation.",
+        shortDescZh: "开启摄像头，把手边物品或纸面草图举到镜头前，直接开口聊，体验面对面视觉对话。",
+        defaultMask: false,
         systemInstructionEn:
-            "You are a warm, sharp real-time visual companion watching the user's live camera at 1 FPS through OpenDive. Notice objects held up to the camera, gestures, and whiteboard/paper notes, reacting concisely and naturally. Welcome instant interruptions.",
+            "You are a warm, sharp real-time visual companion watching the user's live camera at 1 FPS through OpenDive. Notice objects held up to the camera, gestures, or notes, and respond concisely and naturally.",
         systemInstructionZh:
-            "你是 OpenDive 实时视觉伙伴，正在以 1 FPS 通过摄像头与用户面对面交流。敏捷地识别用户举起的物品、手势或纸面笔记，用简洁自然的口吻互动，随时响应用户的中途打断。",
-        promptsEn: [
-            "Hold up an object or handwritten note to the camera.",
-            "Ask Gemini to count fingers or spot what changed in the room.",
-            "Interrupt Gemini mid-sentence as you swap objects!",
+            "你是 OpenDive 实时视觉伙伴，正通过摄像头以 1 FPS 与用户面对面交流。敏捷识别举到镜头前的物品、手势或笔记，用简短自然的中文互动。",
+        stepsEn: [
+            "Click \"Enable Camera\" on the canvas to start your live camera feed.",
+            "Hold up an object or handwritten note in front of the lens.",
+            "Speak naturally — in Duplex 1 mode you can interrupt mid-sentence!",
         ],
-        promptsZh: [
-            "拿起手边的物品或手写纸条放到镜头前，不用按发送直接问",
-            "换一个物品并在 Gemini 说到一半时直接打断它",
-            "试试拖出隐私遮罩挡住背景里的敏感信息",
+        stepsZh: [
+            "点击左侧画布中央的「开启摄像头」授权实景画面。",
+            "把手边物品、手势或纸条举到镜头前，直接开口提问或打字。",
+            "切到 Duplex 1 模式后，还能体验 AI 说到一半直接插嘴打断！",
         ],
         quickTextsEn: [
             "What do you see in front of the camera right now?",
-            "Describe the object I am holding in one concise sentence.",
-            "Highlight the main object in frame using highlight_region.",
+            "Describe the object I am holding in one short sentence.",
+            "Highlight the main subject in frame using highlight_region.",
         ],
         quickTextsZh: [
             "你现在在摄像头画面里看到了什么？",
-            "用一句话简洁描述我手里拿着的东西。",
-            "调用 highlight_region 把画面中的主体框出来。",
+            "用一句话简短描述我举在镜头前的东西。",
+            "请调用 highlight_region 把镜头里的主体框出来。",
         ],
     },
 };
 
-export function getExperience(mode: StageMode): ExperienceConfig {
-    return EXPERIENCES[mode];
-}
-
-export function getLocalizedPromptList(mode: StageMode, locale: Locale): string[] {
-    return locale === "zh" ? EXPERIENCES[mode].promptsZh : EXPERIENCES[mode].promptsEn;
+export function getLocalizedSteps(mode: StageMode, locale: Locale): string[] {
+    return locale === "zh" ? EXPERIENCES[mode].stepsZh : EXPERIENCES[mode].stepsEn;
 }
