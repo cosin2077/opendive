@@ -7,7 +7,10 @@ on:
 
 permissions:
   contents: write
-  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -20,6 +23,13 @@ jobs:
           node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
+      - name: Verify tag matches package.json version
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          if [ "v${PKG_VER}" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version v${PKG_VER}"
+            exit 1
+          fi
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check
       - name: Pack tarball
@@ -32,8 +42,19 @@ jobs:
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
             && gh release upload "${GITHUB_REF_NAME}" "$TGZ" --clobber \
             || gh release create "${GITHUB_REF_NAME}" "$TGZ" --title "${GITHUB_REF_NAME}" --generate-notes
-      - name: Publish to npm (when NPM_TOKEN secret is configured)
-        if: ${{ secrets.NPM_TOKEN != '' }}
+      - name: Publish to npm (idempotent when NPM_TOKEN is set)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NPM_TOKEN secret is not configured; skipping npm publish."
+            exit 0
+          fi
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VER=$(node -p "require('./package.json').version")
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "${PKG_NAME}@${PKG_VER} is already published on npm; skipping."
+            exit 0
+          fi
+          TGZ=$(ls opendive-stream-*.tgz | head -n 1)
+          npm publish "$TGZ" --access public
