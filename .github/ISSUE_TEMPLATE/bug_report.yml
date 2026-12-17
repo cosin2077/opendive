@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a bug in @opendive/stream, MCP, or Live Studio
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Steps or a small snippet using synthetic/public data (do NOT include real API keys or private screenshots).
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "e.g. Node 22.12, Chromium 133, @opendive/stream@0.6.0, macOS"
+    validations:
+      required: true

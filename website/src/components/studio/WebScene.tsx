@@ -66,7 +66,7 @@ export const WebScene = memo(function WebScene({
         root.addEventListener("scroll", schedule, true);
         root.addEventListener("load", schedule, true);
         root.addEventListener("input", schedule);
-        driver.current = createSceneDriver(root, cursor.current!, refresh);
+        driver.current = createSceneDriver(root, cursor.current!, refresh, zh);
         schedule();
         return () => {
             stopped = true;
@@ -80,7 +80,7 @@ export const WebScene = memo(function WebScene({
             resize.disconnect();
             ctx.clearRect(0, 0, canvas.width, canvas.height);
         };
-    }, [driver, source, onError]);
+    }, [driver, source, onError, zh]);
     return (
         <div
             ref={viewport}

@@ -20,7 +20,8 @@ Your app can share a single frame on demand or keep sending frames with the user
 
 ## Try it
 
-Change the chart on the [homepage](https://opendive.baserun.link/) to see which area the SDK highlights. This runs locally without a key. For a live model, open [Live Studio](https://opendive.baserun.link/studio/) with your own Gemini API key, select Gemini Live 1, draw a shape, and type “What did I draw?”
+- **Instant Keyless Demo (no API key required)**: Open [Live Studio](https://opendive.baserun.link/studio/) and click **Demo** to watch the OpenDive AI cursor run a full multi-step **Hotel Map** booking flow and **Poster Editor** design flow directly on real interactive DOM — or try the local diff chart on the [homepage](https://opendive.baserun.link/).
+- **Bring Your Own Gemini Key**: Click the Settings gear in [Live Studio](https://opendive.baserun.link/studio/), paste your Gemini API key (browser-direct to Google, zero relay), and drive the Hotel Map, Poster Editor, Co-Draw canvas, Ops dashboard, or your own shared screen with voice or text.
 
 ### Detect a change locally
 
@@ -47,7 +48,7 @@ The result is `{ x: 1, y: 0, width: 1, height: 1 }`, the middle pixel. This tell
 
 Keep the usual browser tools for reading the DOM, accessibility tree, or screenshots. When the user starts Live, Gemini Live 1 can follow the screen and request tools directly. Give one model at a time control of the page. Return control to the original agent when the user stops Live.
 
-This browser snippet uses the source build of `/live`, unavailable in npm 0.5.0. Run `pnpm install && pnpm build` in the [source repository](https://github.com/cosin2077/opendive) and use the local build. The host supplies a user key, string tab ID, authorized video track, masks and callbacks.
+Install `@opendive/stream` (`0.6.0+`) and import `@opendive/stream/live` alongside `@opendive/stream/browser`. The host supplies a user key, string tab ID, authorized video track, privacy masks, and tool callbacks.
 
 ```js
 import { createLiveSession } from '@opendive/stream/live'
@@ -101,4 +102,4 @@ To run from source, use Node.js 22+ and pnpm. Run `pnpm install` in the reposito
 | `pnpm example:diff` / `pnpm example:hybrid` | Detect changes or choose between page structure and visual input |
 | `pnpm example:gemini` / `pnpm example:duplex` | Call a model with your own key. Charges may apply. |
 
-[Architecture and modules](docs/architecture.md) · [Model setup](docs/llm-configuration.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+[Architecture and modules](docs/architecture.md) · [Model setup](docs/llm-configuration.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

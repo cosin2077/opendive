@@ -1,0 +1,23 @@
+name: Visual / Canvas Edge Case
+description: Share a webpage, chart, map, or canvas scenario where DOM or a single screenshot is not enough
+labels: ["enhancement", "visual-case"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Scenario description
+      description: What changes visually on screen while the DOM stays the same (or why is a single final screenshot insufficient)?
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: Public URL or mock repo (optional)
+      placeholder: "https://..."
+  - type: textarea
+    id: expected
+    attributes:
+      label: Desired agent behavior
+      description: What should the agent observe, locate, or do?
+    validations:
+      required: true

@@ -53,7 +53,7 @@ export interface SceneStepTiming {
     totalMs: number;
 }
 
-export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refresh: () => Promise<void>) {
+export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refresh: () => Promise<void>, zh = true) {
     let epoch = 0;
     let queue = Promise.resolve();
     let last: Point = { x: 470, y: 270 };
@@ -173,7 +173,22 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
             );
         }
         clearTimeout(hide);
-        const actionTag = name === "type_text" ? "输入" : name === "drag" ? "拖动" : name === "scroll" ? "滚动" : "点击";
+        const actionTag =
+            name === "type_text"
+                ? zh
+                    ? "输入"
+                    : "Type"
+                : name === "drag"
+                  ? zh
+                      ? "拖动"
+                      : "Drag"
+                  : name === "scroll"
+                    ? zh
+                        ? "滚动"
+                        : "Scroll"
+                    : zh
+                      ? "点击"
+                      : "Click";
         setBadge(actionTag);
         const tCursor0 = performance.now();
         await move(p, 150);

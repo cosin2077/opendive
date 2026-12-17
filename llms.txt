@@ -17,7 +17,7 @@ npm install @opendive/stream
 ## Choose an integration
 
 - Local change detection on Node.js 22+ or in a browser requires no key. See the [quick start](https://opendive.baserun.link/docs/getting-started).
-- Source build only (not npm 0.5.0): `@opendive/stream/live` exports `createLiveSession({apiKey, sourceId, masks, tools, onEvent})`. Start only on user action. Call `start()`, supply authorized RGBA frames with `pushFrame()`, call `send(text)` for each turn, then `close()` and release capture. Gemini Live 1 uses the host's validated tool callbacks, one at a time. No microphone is required.
+- `@opendive/stream/live` (available in npm 0.6.0+) exports `createLiveSession({apiKey, sourceId, masks, tools, onEvent})` and read-only `learnFromDemonstration(...)`. Start only on user action. Call `start()`, supply authorized RGBA frames with `pushFrame()`, call `send(text)` for each turn, then `close()` and release capture. Gemini Live 1 uses the host's validated tool callbacks, one at a time. No microphone is required.
 - Separate opt-in learning: `learnFromDemonstration({apiKey, sourceId, frames, goal, masks, signal})` accepts a browser video Blob or ordered RGBA samples. It sends masked frames to Google, exposes only submit_demonstration, and returns an untrusted {title, steps:[{action,target,expected}]} draft. Never auto-execute or save the draft.
 - MCP exposes five separate browser tools. Install `@opendive/stream` and `playwright-core` locally and provide Chromium.
 

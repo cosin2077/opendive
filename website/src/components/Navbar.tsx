@@ -146,7 +146,7 @@ export function Navbar({ locale, currentPath, searchIndex }: NavbarProps) {
                                 opendive
                             </span>
                             <span className="hidden rounded-full border border-slate-900/10 bg-slate-900/[0.03] px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#9ea4b0] sm:inline-block">
-                                v0.5
+                                v0.6
                             </span>
                         </a>
 

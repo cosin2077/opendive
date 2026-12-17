@@ -20,7 +20,8 @@ OpenDive 是一个开源 TypeScript SDK。把它接到已有的 Agent 上，就�
 
 ## 先试一下
 
-在[首页](https://opendive.baserun.link/zh/)切换示例图表，看看 SDK 标出了哪块变化。演示在本地运行，无需密钥。想让模型理解画面，可以用自己的 Gemini API Key 打开 [Live Studio](https://opendive.baserun.link/zh/studio/)，选 Gemini Live 1，在画板上画一个形状，打字问「我画了什么？」
+- **免 Key 一键看实操演示**：打开 [Live Studio](https://opendive.baserun.link/zh/studio/)，直接点击右上 **「▶ Demo 演示」**，无需填写任何密钥，即可在影院大屏中观看 AI 光标在真实可交互的 **酒店地图** 与 **海报编辑器** 网页上完成 12–15 步完整业务操作（随时可接管页面手动点击）；也可在[首页](https://opendive.baserun.link/zh/)直接体验本地零延迟图表差分。
+- **接入自己的 Gemini Key 自由操控**：在 [Live Studio](https://opendive.baserun.link/zh/studio/) 点击右上设置齿轮填入你的 Gemini API Key（纯浏览器直连 Google，零中转），即可用自然语言或语音实时指挥 AI 操作酒店地图、海报编辑器、画板、仪表盘，或共享你自己的屏幕。
 
 ### 本地检测变化
 
@@ -47,7 +48,7 @@ console.log(diff.compute(frame)?.rect)
 
 普通浏览时，Agent 继续使用网页结构、无障碍树或按需截图。用户点 Live 后，Gemini Live 1 持续接收画面，直接请求调用你提供的工具。用户点停止后，原来的 Agent 继续工作。不要让两个模型同时操作同一个页面。
 
-下面的浏览器片段使用源码版 `/live` 入口。npm 0.5.0 尚无此入口。请在[源码仓库](https://github.com/cosin2077/opendive)运行 `pnpm install && pnpm build`，使用本地构建。宿主提供用户密钥、字符串标签页 ID、经授权的视频轨、遮罩和回调。
+安装 `@opendive/stream`（`0.6.0+`）后即可直接引入 `@opendive/stream/live` 与 `@opendive/stream/browser`。宿主负责提供用户密钥、字符串标签页 ID、经授权的视频轨、物理隐私遮罩和工具权限回调。
 
 ```js
 import { createLiveSession } from '@opendive/stream/live'
@@ -101,4 +102,4 @@ live.send('翻到下一页，读出标题。', { withNextFrame: true })
 | `pnpm example:diff` / `pnpm example:hybrid` | 本地检测变化，或结合网页结构选择观察方式 |
 | `pnpm example:gemini` / `pnpm example:duplex` | 使用自己的密钥调用模型，可能产生费用 |
 
-[架构与模块](docs/zh-CN/architecture.md) · [模型配置](docs/zh-CN/llm-configuration.md) · [版本记录](CHANGELOG.md) · [MIT 许可](LICENSE)
+[架构与模块](docs/zh-CN/architecture.md) · [模型配置](docs/zh-CN/llm-configuration.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [版本记录](CHANGELOG.md) · [MIT 许可](LICENSE)

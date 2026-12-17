@@ -1,10 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-17)
 
-- Added `@opendive/stream/live` for explicitly started Gemini Live 1 sessions. Host-provided tools execute serially and repeated identical requests are suppressed across frames within a text instruction. Closing aborts outstanding calls.
-- Added read-only `learnFromDemonstration` for video recordings and ordered RGBA samples. Its only model tool returns a structured draft for review. No capture, recording, saving, or replay of actions starts automatically.
-- The previous sidecar entry remains available for existing consumers. New integrations can use one Live session for continuous video and tools.
+### Manual Gemini Live 1 Sessions & Demonstration Learning (`@opendive/stream/live`)
+- Added **`@opendive/stream/live`** (`createLiveSession`) for explicitly started, user-controlled Gemini Live 1 sessions with host-provided tools:
+  - Host tools execute serially with cancellation propagation (`AbortSignal`), same-intent deduplication within each typed turn, and clean teardown on `live.close()`.
+  - Pairs naturally with `@opendive/stream/browser` (`attachVideo`) and physical pixel `masks`.
+- Added read-only **`learnFromDemonstration()`** (`src/runtime/demonstration.ts`) for recorded video or ordered RGBA frame samples — returns a structured skill draft for human review without auto-saving or executing browser actions.
+- Added runnable example `examples/05-manual-live.mjs`.
+
+### Interactive Live Studio Upgrades
+- Added two realistic interactive web scenes in Live Studio (**Hotel Map** & **Poster Editor**) driven strictly by generic UI tools (`click_at`, `type_text`, `drag`, `scroll`) with animated AI cursor, step timing telemetry, Cinema Theater mode, and **Keyless Demo Mode** playback (no API key required to watch live real-DOM playback).
+- Unified Studio header into a clean single-row bar with folded settings/key popover and overlay chat drawer.
+- Added `CONTRIBUTING.md`, `SECURITY.md`, and GitHub issue templates.
 
 ## 0.5.0 (2026-12-17)
 

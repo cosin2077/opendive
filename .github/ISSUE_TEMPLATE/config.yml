@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/cosin2077/opendive/security/advisories/new
+    about: Please report privacy mask, credential, or unauthorized action issues privately.
+  - name: Live Studio (Keyless Demo)
+    url: https://opendive.baserun.link/studio/
+    about: Try OpenDive in your browser without an API key.
