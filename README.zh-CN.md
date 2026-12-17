@@ -123,7 +123,8 @@ console.log(reply.text, reply.latencyMs, reply.usage)
 | `@opendive/stream/orchestrator` | [src/orchestration/](src/orchestration/) | `createOrchestrator`、`parseCommandLine` — 流式动作派发、并发门控与推测式早停 |
 | `@opendive/stream/mcp` | [src/mcp/](src/mcp/) + [mcp/](mcp/) | `createOpenDiveMcpHandler`、`opendive-mcp` CLI — 面向 Coding Agent 的零依赖 MCP 服务（[接入指南](docs/zh-CN/mcp-guide.md)） |
 | `@opendive/stream/llm` | [src/providers/](src/providers/) | `resolveLlmConfig`、`createVisionClient`、`createVisualGrounder`（AX → 坐标网格 → 放大精修）、可插拔 `VisionDriver` |
-| `@opendive/stream/gemini` | [src/providers/gemini-live.ts](src/providers/gemini-live.ts) | `geminiLive`、`buildGeminiLiveConfig` — Gemini Live 实时音视频流适配器 |
+| `@opendive/stream/gemini` | [src/providers/gemini-interactions.ts](src/providers/gemini-interactions.ts) | `createLiveInteraction`、`geminiLiveInteractions`、`exchangeWebRtcOffer`、`createRollingCaptions`、`geminiLive` — Gemini Live 1 / Duplex 1 适配器 |
+| `@opendive/stream/sidecar` | [src/providers/duplex-sidecar.ts](src/providers/duplex-sidecar.ts) | `createDuplexVisionSidecar`、`validateDuplexVisionConfig`、`DUPLEX_VISION_TOOL_DEFINITIONS` — 独立双工视频流侧车，不侵入宿主主模型（目前仅需独立 Gemini Key） |
 | `@opendive/stream/session` | [src/runtime/session.ts](src/runtime/session.ts) | `createDive` — 文字优先实时会话、工具白名单去重、中断与重建 |
 | `@opendive/stream/browser` | [src/runtime/browser.ts](src/runtime/browser.ts) | `attachVideo`、`jpeg`、`attachAudioTrack` — 浏览器 `MediaStream` 与 `16 kHz` 音频采集 |
 | `@opendive/stream/realtime` | [src/runtime/realtime.ts](src/runtime/realtime.ts) | `observe`、`bindAudio` — 顺序推理循环与显式背压音频绑定 |

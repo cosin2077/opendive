@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-17)
+
+### Decoupled Duplex Video Stream Sidecar (`@opendive/stream/sidecar` & `@opendive/stream/gemini`)
+- Added **`createDuplexVisionSidecar()`** (`src/providers/duplex-sidecar.ts`, exported via `@opendive/stream/sidecar` and `@opendive/stream/gemini`) so host Agents (Claude Code, Codex, Hermes, etc.) can keep **any primary LLM** (Claude, GPT, DeepSeek, Qwen, Ollama, etc.) completely untouched while running OpenDive's Gemini Live video stream as an independent visual perception sidecar:
+  - Independent Gemini API key & Live Interactions (`gemini-live-1`) lifecycle with `store: false`, ephemeral `auth_token`, lazy connect, serialized FIFO queries, and configurable idle auto-close.
+  - Built-in local RGB chromatic diff (`pushFrame()`), dynamic physical privacy masks (`setMasks()`), `observe(question, { pixels })`, and `locate(target, { pixels, region })` with automatic `0..1000` coordinate ruler overlay and exact viewport coordinate mapping.
+  - Exported provider-agnostic `DUPLEX_VISION_TOOL_DEFINITIONS` (`opendive_observe_screen`, `opendive_locate_visual_target`), `validateDuplexVisionConfig()` (bilingual EN/ZH friendly validator clarifying Gemini API key requirement), and `resolveLiveInteractionsUrls()`.
+- Expanded unit test suite to 54 passing tests (`test/duplex-sidecar.test.mjs`).
+
 ## 0.4.0 (2026-12-17)
 
 ### Gemini Live 1 (`gemini-live-1` GA) & Gemini Live Duplex 1 (`gemini-live-duplex-1`)

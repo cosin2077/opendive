@@ -31,3 +31,19 @@ export {
   type ThinkingLevel,
   type WebRtcOfferExchangeOptions,
 } from "./providers/gemini-interactions.js"
+export {
+  createDuplexVisionSidecar,
+  DUPLEX_VISION_TOOL_DEFINITIONS,
+  resolveLiveInteractionsUrls,
+  validateDuplexVisionConfig,
+  type DuplexSidecarStatus,
+  type DuplexSidecarTelemetry,
+  type DuplexVisionConfigInput,
+  type DuplexVisionConfigValidation,
+  type DuplexVisionSidecar,
+  type DuplexVisionSidecarOptions,
+  type SidecarLocateOptions,
+  type SidecarLocateResult,
+  type SidecarObserveOptions,
+  type SidecarObserveResult,
+} from "./providers/duplex-sidecar.js"
