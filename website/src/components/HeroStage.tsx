@@ -36,8 +36,8 @@ export function HeroStage({ locale }: { locale: Locale }) {
                         </span>
                         <span>
                             {isZh
-                                ? "v0.4.0 发布 · 原生支持 Gemini Live 1 (GA) & Duplex 1 全双工视频流"
-                                : "v0.4.0 Released · Native Gemini Live 1 (GA) & Duplex 1 Full-Duplex"}
+                                ? "v0.5.0 发布 · 解耦双工视频流侧车 & Gemini Live 1 / Duplex 1"
+                                : "v0.5.0 Released · Decoupled Duplex Vision Sidecar & Gemini Live 1 / Duplex 1"}
                         </span>
                         <ArrowRight className="h-3 w-3" />
                     </motion.a>
