@@ -105,9 +105,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const [keyDraft, setKeyDraft] = useState("");
     const [showKeyPlain, setShowKeyPlain] = useState(false);
 
-    // --- Model & Advanced Settings (Default to gemini-live-1: supports BOTH Chinese/English typing & voice!) ---
+    // --- Model & Advanced Settings (Default to WebRTC on BOTH models for instant voice + vision full-duplex!) ---
     const [model, setModel] = useState<string>(GEMINI_LIVE_1_MODEL);
-    const [transport, setTransport] = useState<"ws" | "webrtc">("ws");
+    const [transport, setTransport] = useState<"ws" | "webrtc">("webrtc");
     const [voice, setVoice] = useState("Puck");
     const [advancedOpen, setAdvancedOpen] = useState(false);
     const [speakerMuted, setSpeakerMuted] = useState(false);
@@ -151,7 +151,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const outboundCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const audioElRef = useRef<HTMLAudioElement | null>(null);
-    const chatEndRef = useRef<HTMLDivElement | null>(null);
+    const chatScrollRef = useRef<HTMLDivElement | null>(null);
+    const lastOutboundImgRef = useRef<ImageData | null>(null);
+    const webrtcVideoPumpRef = useRef<number | null>(null);
+    const transcriptSourcesRef = useRef<Map<string, "user" | "model">>(new Map());
 
     const strokesRef = useRef<Stroke[]>(makePresetSketch("rocket"));
     const highlightsRef = useRef<AiHighlight[]>([]);
@@ -205,9 +208,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         if (audioElRef.current) audioElRef.current.muted = speakerMuted;
     }, [speakerMuted]);
 
-    // Auto-scroll conversation feed
+    // Auto-scroll ONLY inside the chat container (NEVER scroll the outer browser page!)
     useEffect(() => {
-        chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+        const el = chatScrollRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
     }, [messages]);
 
     // Load saved BYOK key
@@ -284,6 +288,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             for await (const frame of s.frames) {
                 const outPixels = overlayGridRef.current ? overlayCoordinateGrid(frame) : frame;
                 const imgData = new ImageData(new Uint8ClampedArray(outPixels.rgba), outPixels.width, outPixels.height);
+                lastOutboundImgRef.current = imgData;
 
                 const outCtx = outboundCanvasRef.current?.getContext("2d");
                 if (outCtx) outCtx.putImageData(imgData, 0, 0);
@@ -495,7 +500,23 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const startScreenShare = useCallback(async () => {
         stopExternalMedia();
         try {
-            const ms = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false });
+            // Keep focus on OpenDive Studio instead of stranding the user on the shared tab (Chrome 109+)
+            const displayOpts: Record<string, unknown> = {
+                video: { frameRate: 10 },
+                audio: false,
+                selfBrowserSurface: "exclude",
+                surfaceSwitching: "include",
+            };
+            const CaptureCtrl = (window as unknown as { CaptureController?: new () => { setFocusBehavior?: (b: string) => void } })
+                .CaptureController;
+            if (CaptureCtrl) {
+                const ctrl = new CaptureCtrl();
+                try {
+                    ctrl.setFocusBehavior?.("no-focus-change");
+                } catch {}
+                displayOpts.controller = ctrl;
+            }
+            const ms = await navigator.mediaDevices.getDisplayMedia(displayOpts as DisplayMediaStreamOptions);
             const v = document.createElement("video");
             v.srcObject = ms;
             v.muted = true;
@@ -506,7 +527,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             videoElRef.current = v;
             setMediaActive("screen");
             streamRef.current?.requestKeyframe();
-            pushLog("MEDIA", "ok", isZh ? "已接入实时屏幕共享" : "Screen share active");
+            pushLog("MEDIA", "ok", isZh ? "已接入实时屏幕共享（焦点保留在 Studio）" : "Screen share active (focus kept on Studio)");
         } catch {
             pushLog("MEDIA", "warn", isZh ? "已取消屏幕共享" : "Screen share cancelled");
         }
@@ -550,6 +571,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 window.clearInterval(wsFeedTimerRef.current);
                 wsFeedTimerRef.current = null;
             }
+            if (webrtcVideoPumpRef.current !== null) {
+                window.clearInterval(webrtcVideoPumpRef.current);
+                webrtcVideoPumpRef.current = null;
+            }
+            transcriptSourcesRef.current.clear();
             if (turnUnlockTimerRef.current !== null) {
                 window.clearTimeout(turnUnlockTimerRef.current);
                 turnUnlockTimerRef.current = null;
@@ -777,18 +803,124 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         }
                     };
 
+                    let webrtcTick = 0;
+                    const repaintOutboundForWebRtc = () => {
+                        const outCtx = outboundCanvasRef.current?.getContext("2d");
+                        const latest = lastOutboundImgRef.current;
+                        if (!outCtx || !latest) return;
+                        outCtx.putImageData(latest, 0, 0);
+                        // Toggle 1 invisible bottom-right pixel LSB so Chrome's captureStream()
+                        // NEVER stalls on static drawings or static shared webpages!
+                        webrtcTick = (webrtcTick + 1) & 1;
+                        outCtx.fillStyle = webrtcTick ? "rgba(1,1,1,0.02)" : "rgba(254,254,254,0.02)";
+                        outCtx.fillRect(STAGE_W - 2, STAGE_H - 2, 2, 2);
+                    };
+
+                    const decodeDcPayload = async (raw: unknown): Promise<LiveInteractionEvent | null> => {
+                        let txt: string;
+                        if (typeof raw === "string") txt = raw;
+                        else if (raw instanceof Blob) txt = await raw.text();
+                        else if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) txt = new TextDecoder().decode(raw);
+                        else return null;
+                        return txt.trim() ? (JSON.parse(txt) as LiveInteractionEvent) : null;
+                    };
+
+                    const handleWebRtcWireMessage = async (ev: MessageEvent) => {
+                        try {
+                            const msg = await decodeDcPayload(ev.data);
+                            if (!msg || typeof msg.event_type !== "string") return;
+
+                            if (msg.event_type === "interaction.connected") {
+                                repaintOutboundForWebRtc();
+                                pushLog("LIVE", "ok", "interaction.connected");
+                            } else if (msg.event_type === "output.transcript.start") {
+                                const src: "user" | "model" = msg.source === "user" ? "user" : "model";
+                                if (msg.transcript_id) transcriptSourcesRef.current.set(msg.transcript_id, src);
+                                if (src === "model") {
+                                    activeUserMsgIdRef.current = null;
+                                    setDuplexPhase("speaking");
+                                } else {
+                                    activeModelMsgIdRef.current = null;
+                                }
+                                setCaptions(captionsReducerRef.current.handleEvent(msg));
+                            } else if (msg.event_type === "output.transcript.delta") {
+                                setCaptions(captionsReducerRef.current.handleEvent(msg));
+                                if (msg.transcription_type !== "interim" && msg.text) {
+                                    const src: "user" | "model" =
+                                        (msg.transcript_id ? transcriptSourcesRef.current.get(msg.transcript_id) : undefined) ??
+                                        (msg.source === "user" ? "user" : "model");
+                                    if (src === "model") {
+                                        activeUserMsgIdRef.current = null;
+                                        setDuplexPhase("speaking");
+                                    } else {
+                                        activeModelMsgIdRef.current = null;
+                                    }
+                                    appendTranscriptDelta(src, msg.text);
+                                    if (src === "model") markModelAudioReceived();
+                                }
+                            } else if (msg.event_type === "output.transcript.stop") {
+                                if (msg.transcript_id) transcriptSourcesRef.current.delete(msg.transcript_id);
+                                activeModelMsgIdRef.current = null;
+                                activeUserMsgIdRef.current = null;
+                                setCaptions(captionsReducerRef.current.handleEvent(msg));
+                            } else if (msg.event_type === "output.interrupted") {
+                                activeModelMsgIdRef.current = null;
+                                setDuplexPhase("interrupted");
+                                pushLog("BARGE-IN", "warn", isZh ? "⚡ 检测到实时插嘴打断" : "⚡ Natural barge-in detected");
+                                window.setTimeout(() => setDuplexPhase("listening"), 1200);
+                            } else if (msg.event_type === "function_call" && msg.name) {
+                                const result = executeStudioTool(msg.name, (msg.arguments || {}) as Record<string, unknown>);
+                                const replyPayload = JSON.stringify({
+                                    event_type: "function_result",
+                                    call_id: msg.call_id ?? "",
+                                    name: msg.name,
+                                    is_error: Boolean(result.error),
+                                    result,
+                                });
+                                if (dcRef.current?.readyState === "open") dcRef.current.send(replyPayload);
+                            } else if (msg.event_type === "usage_update") {
+                                pushLog("USAGE", "info", `tokens=${String(msg.total_tokens ?? "?")}`);
+                            } else if (msg.event_type === "interaction.status_update" && msg.status === "idle") {
+                                activeModelMsgIdRef.current = null;
+                                sendingTurnRef.current = false;
+                                setSendingTurn(false);
+                                setDuplexPhase("listening");
+                            } else if (msg.event_type === "error") {
+                                sendingTurnRef.current = false;
+                                setSendingTurn(false);
+                                pushLog("ERROR", "err", msg.error?.message || "Live server error");
+                            }
+                        } catch (err) {
+                            pushLog("DC-ERR", "err", err instanceof Error ? err.message : String(err));
+                        }
+                    };
+
+                    // IMPORTANT: Google sends ALL server events on a server-initiated DataChannel via `pc.ondatachannel`!
+                    pc.ondatachannel = (ev) => {
+                        pushLog("DC", "ok", `server channel "${ev.channel.label}" attached`);
+                        ev.channel.onmessage = (m) => {
+                            void handleWebRtcWireMessage(m);
+                        };
+                    };
+
                     pc.onconnectionstatechange = () => {
                         if (pc.connectionState === "connected") {
+                            // Force an immediate fresh frame + steady 2 FPS canvas heartbeat so WebRTC encoder NEVER starves on static scenes!
+                            streamRef.current?.requestKeyframe();
+                            repaintOutboundForWebRtc();
+                            if (webrtcVideoPumpRef.current !== null) window.clearInterval(webrtcVideoPumpRef.current);
+                            webrtcVideoPumpRef.current = window.setInterval(repaintOutboundForWebRtc, 500);
+
                             setConnState("connected");
                             setDuplexPhase("listening");
                             appendSystemMessage(
                                 isDuplex
                                     ? isZh
-                                        ? "已连通 Gemini Live Duplex 1（全双工 WebRTC）！现在直接对着麦克风说英文即可，AI 说话时你随时可以插嘴打断。"
-                                        : "Connected to Gemini Live Duplex 1 (WebRTC)! Speak naturally anytime — you can interrupt Gemini mid-sentence."
+                                        ? "🎙️ 全双工 WebRTC 已连通！麦克风与 1 FPS 实时画面已开启——请直接开口说话（英文最佳），AI 说话时你随时可以插嘴打断。"
+                                        : "🎙️ Full-Duplex WebRTC live! Mic & video are streaming — just speak naturally and cut in anytime."
                                     : isZh
-                                      ? "已连通 Gemini Live 1（WebRTC）！现在可以直接对着麦克风说话，或在下方打字提问。"
-                                      : "Connected to Gemini Live 1 (WebRTC)! Speak into your mic or type below.",
+                                      ? `🎙️ 实时音视频流已连通（${exp.labelZh}）！麦克风已开启，请直接对着画面开口说话——也可以随时在下方打字或点快捷问题。`
+                                      : `🎙️ Live voice & video connected (${exp.labelEn})! Just speak directly — or type below anytime.`,
                             );
                         } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
                             stopLiveSession(isZh ? `WebRTC 连接已断开 (${pc.connectionState})` : `WebRTC ${pc.connectionState}`);
@@ -797,56 +929,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
                     const dc = pc.createDataChannel("events");
                     dcRef.current = dc;
-                    dc.onmessage = (ev) => {
-                        try {
-                            const raw = typeof ev.data === "string" ? ev.data : new TextDecoder().decode(ev.data);
-                            const msg = JSON.parse(raw) as LiveInteractionEvent;
-                            if (msg.event_type?.startsWith("output.transcript.")) {
-                                setCaptions(captionsReducerRef.current.handleEvent(msg));
-                                if (msg.event_type === "output.transcript.delta" && msg.transcription_type !== "interim" && msg.text) {
-                                    const src = msg.source === "user" ? "user" : "model";
-                                    if (src === "model") {
-                                        activeUserMsgIdRef.current = null;
-                                        setDuplexPhase("speaking");
-                                    } else {
-                                        activeModelMsgIdRef.current = null;
-                                    }
-                                    appendTranscriptDelta(src, msg.text);
-                                }
-                                if (msg.event_type === "output.transcript.stop") {
-                                    activeModelMsgIdRef.current = null;
-                                    activeUserMsgIdRef.current = null;
-                                }
-                            } else if (msg.event_type === "output.interrupted") {
-                                activeModelMsgIdRef.current = null;
-                                setDuplexPhase("interrupted");
-                                pushLog("BARGE-IN", "warn", isZh ? "⚡ 检测到实时插嘴打断" : "⚡ Natural barge-in detected");
-                                window.setTimeout(() => setDuplexPhase("listening"), 1200);
-                            } else if (msg.event_type === "function_call" && msg.name) {
-                                const result = executeStudioTool(msg.name, (msg.arguments || {}) as Record<string, unknown>);
-                                dc.send(
-                                    JSON.stringify({
-                                        event_type: "function_result",
-                                        call_id: msg.call_id ?? "",
-                                        name: msg.name,
-                                        is_error: Boolean(result.error),
-                                        result,
-                                    }),
-                                );
-                            } else if (msg.event_type === "interaction.status_update" && msg.status === "idle") {
-                                activeModelMsgIdRef.current = null;
-                                setDuplexPhase("listening");
-                            } else if (msg.event_type === "error") {
-                                pushLog("ERROR", "err", msg.error?.message || "Live server error");
-                            }
-                        } catch {}
+                    dc.onmessage = (m) => {
+                        void handleWebRtcWireMessage(m);
                     };
 
-                    // Attach privacy-masked 1 FPS canvas track
+                    // Attach privacy-masked 2 FPS canvas track (repainted continuously so static drawings/dashboards are seen on turn 1!)
                     streamRef.current?.requestKeyframe();
+                    repaintOutboundForWebRtc();
                     const outCanvas = outboundCanvasRef.current;
                     if (outCanvas) {
-                        const canvasStream = outCanvas.captureStream(1);
+                        const canvasStream = outCanvas.captureStream(2);
                         const vTrack = canvasStream.getVideoTracks()[0];
                         if (vTrack) {
                             canvasTrackRef.current = vTrack;
@@ -1038,12 +1130,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         [apiKey, connState, model, stageMode, startLiveSession, stopExternalMedia, transport],
     );
 
-    // --- Switch Model cleanly with smart default transport ---
+    // --- Switch Model cleanly (both default to WebRTC for instant voice + 2 FPS video) ---
     const handleSelectModel = (nextModel: string) => {
         if (connState !== "idle") return;
         setModel(nextModel);
-        // Smart default: Duplex 1 -> WebRTC (native mic + AEC); Live 1 -> WebSocket (paired text+image + 24kHz audio + optional mic)
-        setTransport(nextModel === GEMINI_LIVE_DUPLEX_1_MODEL ? "webrtc" : "ws");
+        setTransport("webrtc");
     };
 
     // --- Send Text + Paired Masked Frame (gemini-live-1) ---
@@ -1077,8 +1168,32 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         setSendingTurn(false);
                     }, 9000);
                 } else if (dcRef.current && dcRef.current.readyState === "open") {
-                    dcRef.current.send(JSON.stringify({ event_type: "input", content: [{ type: "text", text: msg }] }));
-                    pushLog("SEND", "info", `DataChannel text: "${msg.slice(0, 40)}"`);
+                    // Flush latest masked pixels onto outboundCanvas AND attach a compact 480x270 masked JPEG (<20 KB)
+                    // directly inside `input.content` so WebRTC text turns see the exact crisp frame on Turn 1!
+                    const outCanvas = outboundCanvasRef.current;
+                    const outCtx = outCanvas?.getContext("2d");
+                    if (outCtx && lastOutboundImgRef.current) outCtx.putImageData(lastOutboundImgRef.current, 0, 0);
+                    const contentParts: Array<Record<string, unknown>> = [];
+                    if (outCanvas) {
+                        const thumb = document.createElement("canvas");
+                        thumb.width = 480;
+                        thumb.height = 270;
+                        thumb.getContext("2d")?.drawImage(outCanvas, 0, 0, 480, 270);
+                        const dataUrl = thumb.toDataURL("image/jpeg", 0.68);
+                        const b64 = dataUrl.split(",")[1];
+                        if (b64 && b64.length < 44000) {
+                            contentParts.push({ type: "image", mime_type: "image/jpeg", data: b64 });
+                        }
+                    }
+                    contentParts.push({ type: "text", text: msg });
+                    sendingTurnRef.current = true;
+                    setSendingTurn(true);
+                    dcRef.current.send(JSON.stringify({ event_type: "input", content: contentParts }));
+                    pushLog("SEND", "info", `WebRTC paired frame + "${msg.slice(0, 40)}"`);
+                    turnUnlockTimerRef.current = window.setTimeout(() => {
+                        sendingTurnRef.current = false;
+                        setSendingTurn(false);
+                    }, 9000);
                 }
             } catch (err) {
                 sendingTurnRef.current = false;
@@ -1769,9 +1884,26 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             </div>
                         </div>
 
-                        {/* Live Compact Audio Level Bars (only shown when connected) */}
+                        {/* Live Voice-First Banner + Compact Audio Level Bars */}
                         {connState === "connected" && (
-                            <div className="mt-2.5 grid grid-cols-2 gap-2">
+                            <>
+                                <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11.5px] font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
+                                    <Mic className="h-3.5 w-3.5 shrink-0" />
+                                    <span>
+                                        {micActive
+                                            ? isDuplex
+                                                ? isZh
+                                                    ? "直接对着麦克风说话（AI 说话时随时可插嘴打断）"
+                                                    : "Just speak into your mic — interrupt Gemini anytime"
+                                                : isZh
+                                                  ? "麦克风收音中：直接开口对话，也可随时在下方打字"
+                                                  : "Mic live: speak naturally anytime, or type below"
+                                            : isZh
+                                              ? "麦克风已静音：点右上「开麦说话」语音互动，或下方打字"
+                                              : "Mic muted: click Mic above to talk, or type below"}
+                                    </span>
+                                </div>
+                                <div className="mt-2 grid grid-cols-2 gap-2">
                                 <div className="flex items-center gap-2 rounded-lg border border-slate-900/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.06] dark:bg-[#0d0e12]">
                                     <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400">YOU</span>
                                     <div className="flex h-3 flex-1 items-end gap-0.5">
@@ -1801,11 +1933,12 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     </div>
                                 </div>
                             </div>
+                            </>
                         )}
                     </div>
 
-                    {/* Middle Scrollable Persistent Conversation Feed */}
-                    <div className="flex-1 overflow-y-auto px-4 py-4">
+                    {/* Middle Scrollable Persistent Conversation Feed (internal scroll only — never scrolls outer page!) */}
+                    <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-4 py-4">
                         {messages.length === 0 ? (
                             <div className="flex h-full flex-col items-center justify-center text-center">
                                 <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-600 dark:text-[#a5b4fc]">
@@ -1903,7 +2036,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                         </div>
                                     );
                                 })}
-                                <div ref={chatEndRef} />
                             </div>
                         )}
                     </div>

@@ -326,7 +326,13 @@ $('btn-share').addEventListener('click', async e => {
     return
   }
   try {
-    shareStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false })
+    const opts = { video: { frameRate: 10 }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }
+    if ('CaptureController' in window) {
+      const ctrl = new window.CaptureController()
+      try { ctrl.setFocusBehavior?.('no-focus-change') } catch {}
+      opts.controller = ctrl
+    }
+    shareStream = await navigator.mediaDevices.getDisplayMedia(opts)
     shareVideo = document.createElement('video')
     shareVideo.srcObject = shareStream
     shareVideo.muted = true
@@ -688,13 +694,15 @@ async function startLiveSession() {
         }
       }
 
-      // DataChannel "events" MUST be created before createOffer()
-      const dc = pc.createDataChannel('events')
-      liveDc = dc
-      dc.onopen = () => appendLiveLog('tag-info', 'DC', 'events DataChannel 已就绪')
-      dc.onmessage = ev => {
+      const handleDcMsg = async ev => {
         try {
-          const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : new TextDecoder().decode(ev.data))
+          const raw =
+            typeof ev.data === 'string'
+              ? ev.data
+              : ev.data instanceof Blob
+                ? await ev.data.text()
+                : new TextDecoder().decode(ev.data)
+          const msg = JSON.parse(raw)
           if (msg.event_type?.startsWith('output.transcript.')) {
             renderRollingCaptions(liveCaptionsReducer.handleEvent(msg))
           } else if (msg.event_type === 'output.interrupted') {
@@ -706,6 +714,16 @@ async function startLiveSession() {
           }
         } catch {}
       }
+
+      pc.ondatachannel = ev => {
+        ev.channel.onmessage = m => { void handleDcMsg(m) }
+      }
+
+      // DataChannel "events" MUST be created before createOffer()
+      const dc = pc.createDataChannel('events')
+      liveDc = dc
+      dc.onopen = () => appendLiveLog('tag-info', 'DC', 'events DataChannel 已就绪')
+      dc.onmessage = m => { void handleDcMsg(m) }
 
       // Attach privacy-masked canvas track (1 FPS)
       const canvasStream = livePreviewCanvas.captureStream(1)
