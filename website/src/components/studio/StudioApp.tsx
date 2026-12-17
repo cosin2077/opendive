@@ -211,6 +211,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const [transport, setTransport] = useState<"ws" | "webrtc">("webrtc");
     const [voice, setVoice] = useState("Puck");
     const [advancedOpen, setAdvancedOpen] = useState(false);
+    const [moreScenesOpen, setMoreScenesOpen] = useState(false);
+    const moreScenesRef = useRef<HTMLDivElement | null>(null);
     const [speakerMuted, setSpeakerMuted] = useState(false);
     const [micActive, setMicActive] = useState(false);
 
@@ -409,6 +411,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     setAdvancedOpen(false);
                     return;
                 }
+                if (moreScenesOpen) {
+                    e.preventDefault();
+                    setMoreScenesOpen(false);
+                    return;
+                }
                 if (dockPromptsOpen) {
                     e.preventDefault();
                     setDockPromptsOpen(false);
@@ -438,6 +445,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setAdvancedOpen(false);
             }
             if (
+                moreScenesOpen &&
+                moreScenesRef.current &&
+                !moreScenesRef.current.contains(e.target as Node)
+            ) {
+                setMoreScenesOpen(false);
+            }
+            if (
                 dockPromptsOpen &&
                 dockPromptsRef.current &&
                 !dockPromptsRef.current.contains(e.target as Node)
@@ -451,7 +465,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             window.removeEventListener("keydown", onKeyDown, true);
             document.removeEventListener("pointerdown", onPointerDown);
         };
-    }, [advancedOpen, chatDrawerOpen, demoState, dockPromptsOpen, focusMode, keyModalOpen, stopDemoPlayback]);
+    }, [advancedOpen, chatDrawerOpen, demoState, dockPromptsOpen, focusMode, keyModalOpen, moreScenesOpen, stopDemoPlayback]);
 
     // Auto-scroll ONLY inside the chat container (NEVER scroll the outer browser page!)
     useEffect(() => {
@@ -1536,7 +1550,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 } else {
                     const dive = createDive({
                         sourceId: "opendive-studio-ws",
-                        maxFps: 1,
+                        maxFps: web ? 4 : 1,
                         masks: effectiveMaskRef.current ? [maskRectRef.current] : [],
                         allowedTools: tools.map((t) => t.name!).filter(Boolean),
                         provider: geminiLiveInteractions({
@@ -2097,7 +2111,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         >
             {!focusMode && <Navbar locale={locale} currentPath={currentPath} searchIndex={searchIndex} />}
 
-            {/* Top Control Bar: Ultra-compact 44px strip in Cinema Theater Mode; standard Linear bar in normal mode */}
+            {/* Single Unified Studio Bar: Clean scene tabs on the left, focused actions + unified Settings gear on the right */}
             <div
                 className={
                     focusMode
@@ -2110,155 +2124,124 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         focusMode ? "max-w-[1920px] py-1.5" : "max-w-[1680px] py-2"
                     }`}
                 >
-                    {/* Left: In Focus Mode show compact Scene Tabs; in Normal Mode show Model Switcher + Settings */}
-                    {focusMode ? (
-                        <div className="flex flex-wrap items-center gap-1">
+                    {/* Left: Primary 4 Scene Tabs + compact "More" menu for Screen / Camera */}
+                    <div className="flex flex-wrap items-center gap-1">
+                        <div
+                            className={`inline-flex flex-wrap items-center gap-0.5 rounded-xl border p-0.5 ${
+                                focusMode
+                                    ? "border-white/10 bg-white/[0.04]"
+                                    : "border-slate-900/[0.08] bg-slate-100/80 dark:border-white/10 dark:bg-white/[0.04]"
+                            }`}
+                        >
                             {(
                                 [
-                                    { id: "hotel" as StageMode, icon: MapPinned },
-                                    { id: "poster" as StageMode, icon: PanelsTopLeft },
-                                    { id: "sketch" as StageMode, icon: PenTool },
-                                    { id: "dashboard" as StageMode, icon: LayoutDashboard },
-                                    { id: "screen" as StageMode, icon: Monitor },
-                                    { id: "camera" as StageMode, icon: Camera },
+                                    { id: "hotel" as StageMode, icon: MapPinned, zh: "酒店地图", en: "Hotel map" },
+                                    { id: "poster" as StageMode, icon: PanelsTopLeft, zh: "海报编辑器", en: "Poster editor" },
+                                    { id: "sketch" as StageMode, icon: PenTool, zh: "画板", en: "Co-Draw" },
+                                    { id: "dashboard" as StageMode, icon: LayoutDashboard, zh: "仪表盘", en: "Ops & Mask" },
                                 ] as const
-                            ).map(({ id, icon: Icon }) => {
-                                const cfg = EXPERIENCES[id];
+                            ).map(({ id, icon: Icon, zh: tabZh, en: tabEn }) => {
                                 const active = stageMode === id;
                                 return (
                                     <button
                                         key={id}
                                         type="button"
-                                        onClick={() => switchStageMode(id)}
-                                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                        onClick={() => {
+                                            setMoreScenesOpen(false);
+                                            switchStageMode(id);
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-medium transition ${
                                             active
-                                                ? "border-indigo-400/50 bg-indigo-500/25 text-white"
-                                                : "border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.09] hover:text-white"
+                                                ? focusMode
+                                                    ? "bg-indigo-500/30 text-white shadow-2xs ring-1 ring-indigo-400/50"
+                                                    : "bg-white text-slate-950 shadow-2xs dark:bg-[#1d2029] dark:text-white"
+                                                : focusMode
+                                                  ? "text-slate-300 hover:bg-white/[0.06] hover:text-white"
+                                                  : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
                                         }`}
                                     >
                                         <Icon className="h-3.5 w-3.5 shrink-0" />
-                                        <span>{isZh ? cfg.labelZh : cfg.labelEn}</span>
+                                        <span>{isZh ? tabZh : tabEn}</span>
                                     </button>
                                 );
                             })}
                         </div>
-                    ) : (
-                        <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:flex-wrap">
-                            <div className="inline-flex rounded-lg border border-slate-900/10 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
-                                <button
-                                    type="button"
-                                    disabled={connState !== "idle"}
-                                    title={
-                                        isZh
-                                            ? "支持中/英文语音对话、打字提问与实时画布工具调用（推荐日常体验）"
-                                            : "Voice + text + tool calling in 70+ languages (recommended)"
-                                    }
-                                    onClick={() => handleSelectModel(GEMINI_LIVE_1_MODEL)}
-                                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
-                                        !isDuplex
-                                            ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
-                                            : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
-                                    }`}
-                                >
-                                    <span>{isZh ? "语音 + 打字（推荐）" : "Voice + Text"}</span>
-                                    <span className="ml-1.5 hidden font-mono text-[10px] text-emerald-600 dark:text-emerald-400 sm:inline">
-                                        live-1
-                                    </span>
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={connState !== "idle"}
-                                    title={
-                                        isZh
-                                            ? "原生全双工音视频流：直接开口说话、随时插嘴打断（纯语音，英文效果最佳）"
-                                            : "Native full-duplex voice barge-in & continuous vision (voice-only)"
-                                    }
-                                    onClick={() => handleSelectModel(GEMINI_LIVE_DUPLEX_1_MODEL)}
-                                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
-                                        isDuplex
-                                            ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
-                                            : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
-                                    }`}
-                                >
-                                    <span>{isZh ? "全双工抢话（纯语音）" : "Full-Duplex Barge-In"}</span>
-                                    <span className="ml-1.5 hidden font-mono text-[10px] text-indigo-600 dark:text-[#a5b4fc] sm:inline">
-                                        duplex-1
-                                    </span>
-                                </button>
-                            </div>
 
-                            {/* Settings Popover (anchored right-0 on mobile so it NEVER overflows 390px!) */}
-                            <div ref={advancedPopoverRef} className="relative">
-                                <button
-                                    type="button"
-                                    onClick={() => setAdvancedOpen((v) => !v)}
-                                    aria-expanded={advancedOpen}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2.5 py-1 text-[12px] text-slate-600 transition hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
+                        {/* Secondary live capture sources (Screen Share / Live Camera) tucked cleanly into "More" */}
+                        <div ref={moreScenesRef} className="relative">
+                            <button
+                                type="button"
+                                aria-expanded={moreScenesOpen}
+                                onClick={() => setMoreScenesOpen((v) => !v)}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition ${
+                                    stageMode === "screen" || stageMode === "camera"
+                                        ? focusMode
+                                            ? "border-indigo-400/50 bg-indigo-500/25 text-white"
+                                            : "border-indigo-500/35 bg-indigo-500/[0.09] text-indigo-700 dark:border-[#818cf8]/40 dark:bg-[#5e6ad2]/20 dark:text-white"
+                                        : focusMode
+                                          ? "border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.09] hover:text-white"
+                                          : "border-slate-900/10 bg-white text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
+                                }`}
+                            >
+                                {stageMode === "screen" ? (
+                                    <Monitor className="h-3.5 w-3.5" />
+                                ) : stageMode === "camera" ? (
+                                    <Camera className="h-3.5 w-3.5" />
+                                ) : null}
+                                <span>
+                                    {stageMode === "screen"
+                                        ? isZh
+                                            ? "共享屏幕"
+                                            : "Screen"
+                                        : stageMode === "camera"
+                                          ? isZh
+                                              ? "摄像头"
+                                              : "Camera"
+                                          : isZh
+                                            ? "更多"
+                                            : "More"}
+                                </span>
+                                <ChevronDown className="h-3 w-3 opacity-70" />
+                            </button>
+                            {moreScenesOpen && (
+                                <div
+                                    className={`absolute left-0 top-9 z-50 w-48 space-y-1 rounded-xl border p-1.5 shadow-xl ${
+                                        focusMode
+                                            ? "border-white/15 bg-[#151824] text-slate-100"
+                                            : "border-slate-900/12 bg-white text-slate-800 dark:border-white/15 dark:bg-[#12141a] dark:text-slate-100"
+                                    }`}
                                 >
-                                    <Settings2 className="h-3.5 w-3.5" />
-                                    <span className="hidden sm:inline">{isZh ? "音色/传输" : "Settings"}</span>
-                                    <ChevronDown className="h-3 w-3" />
-                                </button>
-                                {advancedOpen && (
-                                    <div className="absolute right-0 top-9 z-50 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 shadow-xl dark:border-white/15 dark:bg-[#12141a] sm:left-0 sm:right-auto">
-                                        <div>
-                                            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
-                                                {isZh ? "AI 语音音色" : "Gemini Voice"}
-                                            </label>
-                                            <select
-                                                disabled={connState !== "idle"}
-                                                value={voice}
-                                                onChange={(e) => setVoice(e.target.value)}
-                                                className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 font-mono text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
-                                            >
-                                                {["Puck", "Aoede", "Charon", "Kore", "Fenrir"].map((v) => (
-                                                    <option key={v} value={v}>{v}</option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
-                                                {isZh ? "底层传输通道（默认推荐 WebRTC）" : "Transport (WebRTC Recommended)"}
-                                            </label>
-                                            <select
-                                                disabled={connState !== "idle"}
-                                                value={transport}
-                                                onChange={(e) => setTransport(e.target.value as "ws" | "webrtc")}
-                                                className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
-                                            >
-                                                <option value="webrtc">
-                                                    {isZh ? "WebRTC（原生全双工音视频）" : "WebRTC (Native Full-Duplex)"}
-                                                </option>
-                                                <option value="ws">
-                                                    {isZh ? "WebSocket（备选兼容通道）" : "WebSocket (Fallback Transport)"}
-                                                </option>
-                                            </select>
-                                        </div>
-                                        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
-                                            <input
-                                                type="checkbox"
-                                                checked={autoFocus}
-                                                onChange={(e) => setAutoFocus(e.target.checked)}
-                                                className="accent-indigo-600"
-                                            />
-                                            <span>{isZh ? "运行网页示例时自动隐藏背景进入专注大屏" : "Auto-hide background in Focus mode when Live"}</span>
-                                        </label>
-                                        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
-                                            <input
-                                                type="checkbox"
-                                                checked={showSubtitles}
-                                                onChange={(e) => setShowSubtitles(e.target.checked)}
-                                                className="accent-indigo-600"
-                                            />
-                                            <span>{isZh ? "画布底部显示实时自动淡出字幕" : "Show auto-fading video captions"}</span>
-                                        </label>
-                                    </div>
-                                )}
-                            </div>
+                                    {(
+                                        [
+                                            { id: "screen" as StageMode, icon: Monitor, zh: "共享真实屏幕", en: "Share Screen" },
+                                            { id: "camera" as StageMode, icon: Camera, zh: "摄像头实景", en: "Live Camera" },
+                                        ] as const
+                                    ).map(({ id, icon: Icon, zh: itemZh, en: itemEn }) => (
+                                        <button
+                                            key={id}
+                                            type="button"
+                                            onClick={() => {
+                                                setMoreScenesOpen(false);
+                                                switchStageMode(id);
+                                            }}
+                                            className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium transition ${
+                                                stageMode === id
+                                                    ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
+                                                    : focusMode
+                                                      ? "text-slate-200 hover:bg-white/[0.08]"
+                                                      : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/[0.06]"
+                                            }`}
+                                        >
+                                            <Icon className="h-3.5 w-3.5 shrink-0" />
+                                            <span>{isZh ? itemZh : itemEn}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
-                    )}
+                    </div>
 
-                    {/* Right: Focus / Drawer / Fold Controls + Compact Folded Key Pill + Timer + Start/Disconnect CTA */}
+                    {/* Right: Focused Actions — [Chat (when collapsed/focus)] + [Demo] + [Settings Gear (Model/Voice/Transport/Key)] + [Theater Icon] + [Start Live] */}
                     <div className="flex flex-wrap items-center gap-1.5">
                         {focusMode ? (
                             <button
@@ -2280,17 +2263,215 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 )}
                             </button>
                         ) : (
-                            <button
-                                type="button"
-                                onClick={() => setSidebarCollapsed((v) => !v)}
-                                title={sidebarCollapsed ? (isZh ? "展开右侧对话栏" : "Show chat sidebar") : isZh ? "折叠右侧对话栏以放大演示屏" : "Fold right sidebar to widen stage"}
-                                className="hidden items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2 py-1 text-[11.5px] font-medium text-slate-600 transition hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#cbd5e1] dark:hover:text-white lg:inline-flex"
-                            >
-                                {sidebarCollapsed ? <PanelRightOpen className="h-3.5 w-3.5" /> : <PanelRightClose className="h-3.5 w-3.5" />}
-                                <span>{sidebarCollapsed ? (isZh ? "展开对话" : "Chat") : (isZh ? "收起对话" : "Fold chat")}</span>
-                            </button>
+                            sidebarCollapsed && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSidebarCollapsed(false)}
+                                    title={isZh ? "展开右侧对话栏" : "Show chat panel"}
+                                    className="hidden items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 transition hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#cbd5e1] dark:hover:text-white lg:inline-flex"
+                                >
+                                    <PanelRightOpen className="h-3.5 w-3.5" />
+                                    <span>{isZh ? "展开对话" : "Chat"}</span>
+                                </button>
+                            )
                         )}
 
+                        {/* Keyless Demo Mode CTA */}
+                        {connState === "idle" &&
+                            (demoState === "playing" ? (
+                                <button
+                                    type="button"
+                                    onClick={() => stopDemoPlayback(false)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[12px] font-medium text-amber-200 transition hover:bg-amber-500/30"
+                                >
+                                    <Square className="h-3 w-3 fill-current" />
+                                    <span>{isZh ? "停止演示" : "Stop Demo"}</span>
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={() => void startDemoPlayback()}
+                                    title={isZh ? "无需 API Key，立即在影院大屏播放真实 AI 网页操作演示" : "No API key needed — replay a real interactive AI workflow"}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition ${
+                                        focusMode
+                                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                                            : "border-emerald-500/35 bg-emerald-500/[0.08] text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                    }`}
+                                >
+                                    {demoState === "done" ? <RotateCcw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+                                    <span>
+                                        {demoState === "done"
+                                            ? isZh
+                                                ? "重播演示"
+                                                : "Replay Demo"
+                                            : isZh
+                                              ? "Demo 演示"
+                                              : "Demo"}
+                                    </span>
+                                </button>
+                            ))}
+
+                        {/* Unified Settings Gear Popover (Model + Voice + Transport + Key + Focus options) */}
+                        <div ref={advancedPopoverRef} className="relative">
+                            <button
+                                type="button"
+                                onClick={() => setAdvancedOpen((v) => !v)}
+                                aria-expanded={advancedOpen}
+                                aria-label={isZh ? "设置（模型、音色、传输与 Key）" : "Settings (Model, Voice, Transport & Key)"}
+                                title={
+                                    keyInvalid
+                                        ? isZh
+                                            ? "设置 · API Key 无效"
+                                            : "Settings · Invalid API Key"
+                                        : isZh
+                                          ? `设置 · ${isDuplex ? "duplex-1" : "live-1"} · ${transport.toUpperCase()}${apiKey ? " · Key 已就绪" : ""}`
+                                          : `Settings · ${isDuplex ? "duplex-1" : "live-1"} · ${transport.toUpperCase()}${apiKey ? " · Key Ready" : ""}`
+                                }
+                                className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                                    keyInvalid
+                                        ? "border-rose-500/45 bg-rose-500/15 text-rose-500"
+                                        : focusMode
+                                          ? "border-white/12 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]"
+                                          : "border-slate-900/10 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#cbd5e1] dark:hover:text-white"
+                                }`}
+                            >
+                                <Settings2 className="h-4 w-4" />
+                                {(apiKey || keyInvalid) && (
+                                    <span
+                                        className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
+                                            keyInvalid ? "bg-rose-500" : "bg-emerald-500"
+                                        }`}
+                                    />
+                                )}
+                            </button>
+                            {advancedOpen && (
+                                <div className="absolute right-0 top-10 z-50 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 text-slate-900 shadow-2xl dark:border-white/15 dark:bg-[#12141a] dark:text-slate-100">
+                                    {/* API Key Row */}
+                                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-900/[0.08] bg-slate-50 px-2.5 py-2 dark:border-white/10 dark:bg-white/[0.03]">
+                                        <div className="flex min-w-0 items-center gap-2 text-[12px]">
+                                            <KeyRound
+                                                className={`h-3.5 w-3.5 shrink-0 ${
+                                                    keyInvalid ? "text-rose-500" : apiKey ? "text-emerald-500" : "text-slate-400"
+                                                }`}
+                                            />
+                                            <span className="truncate font-medium">
+                                                {keyInvalid
+                                                    ? isZh
+                                                        ? "Gemini Key 无效"
+                                                        : "Invalid Gemini Key"
+                                                    : apiKey
+                                                      ? isZh
+                                                          ? "Gemini Key 已就绪"
+                                                          : "Gemini Key Ready"
+                                                      : isZh
+                                                        ? "未填入 Gemini Key"
+                                                        : "No Gemini Key set"}
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setAdvancedOpen(false);
+                                                setKeyDraft(apiKey);
+                                                setKeyModalOpen(true);
+                                            }}
+                                            className="shrink-0 rounded-md bg-indigo-600/10 px-2 py-1 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-600/20 dark:bg-indigo-500/20 dark:text-indigo-300"
+                                        >
+                                            {apiKey ? (isZh ? "修改" : "Edit") : isZh ? "填入" : "Set"}
+                                        </button>
+                                    </div>
+
+                                    {/* Model Switcher */}
+                                    <div>
+                                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
+                                            {isZh ? "交互模式与模型" : "Interaction Mode & Model"}
+                                        </label>
+                                        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-900/10 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
+                                            <button
+                                                type="button"
+                                                disabled={connState !== "idle"}
+                                                onClick={() => handleSelectModel(GEMINI_LIVE_1_MODEL)}
+                                                className={`rounded-md px-2 py-1.5 text-[11.5px] font-medium transition disabled:opacity-60 ${
+                                                    !isDuplex
+                                                        ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
+                                                        : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0]"
+                                                }`}
+                                            >
+                                                {isZh ? "语音+打字 live-1" : "Voice+Text live-1"}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={connState !== "idle"}
+                                                onClick={() => handleSelectModel(GEMINI_LIVE_DUPLEX_1_MODEL)}
+                                                className={`rounded-md px-2 py-1.5 text-[11.5px] font-medium transition disabled:opacity-60 ${
+                                                    isDuplex
+                                                        ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
+                                                        : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0]"
+                                                }`}
+                                            >
+                                                {isZh ? "全双工 duplex-1" : "Duplex-1"}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Voice + Transport side-by-side */}
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
+                                                {isZh ? "语音音色" : "Voice"}
+                                            </label>
+                                            <select
+                                                disabled={connState !== "idle"}
+                                                value={voice}
+                                                onChange={(e) => setVoice(e.target.value)}
+                                                className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2 pr-6 font-mono text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
+                                            >
+                                                {["Puck", "Aoede", "Charon", "Kore", "Fenrir"].map((v) => (
+                                                    <option key={v} value={v}>{v}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
+                                                {isZh ? "传输通道" : "Transport"}
+                                            </label>
+                                            <select
+                                                disabled={connState !== "idle"}
+                                                value={transport}
+                                                onChange={(e) => setTransport(e.target.value as "ws" | "webrtc")}
+                                                className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2 pr-6 text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
+                                            >
+                                                <option value="webrtc">WebRTC</option>
+                                                <option value="ws">WebSocket</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1.5 border-t border-slate-900/[0.06] pt-2 dark:border-white/[0.08]">
+                                        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
+                                            <input
+                                                type="checkbox"
+                                                checked={autoFocus}
+                                                onChange={(e) => setAutoFocus(e.target.checked)}
+                                                className="accent-indigo-600"
+                                            />
+                                            <span>{isZh ? "运行时自动进入影院大屏" : "Auto-enter Theater mode when Live"}</span>
+                                        </label>
+                                        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
+                                            <input
+                                                type="checkbox"
+                                                checked={showSubtitles}
+                                                onChange={(e) => setShowSubtitles(e.target.checked)}
+                                                className="accent-indigo-600"
+                                            />
+                                            <span>{isZh ? "显示底部实时字幕" : "Show live captions"}</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Compact Theater Mode Toggle Icon */}
                         <button
                             type="button"
                             onClick={() => {
@@ -2306,111 +2487,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     setFocusMode(true);
                                 }
                             }}
-                            title={focusMode ? (isZh ? "退出影院大屏 (Esc)" : "Exit Theater mode (Esc)") : isZh ? "隐藏无关背景，全屏影院级放大演示屏幕" : "Hide background & maximize stage in Theater mode"}
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition ${
+                            aria-label={focusMode ? (isZh ? "退出大屏" : "Exit Theater") : isZh ? "影院大屏" : "Theater mode"}
+                            title={focusMode ? (isZh ? "退出影院大屏 (Esc)" : "Exit Theater mode (Esc)") : isZh ? "影院大屏（隐藏背景并放大画面）" : "Theater mode (hide background & maximize stage)"}
+                            className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg border transition ${
                                 focusMode
-                                    ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30"
-                                    : "border-slate-900/10 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#cbd5e1] dark:hover:text-white"
+                                    ? "border-indigo-400/40 bg-indigo-500/20 px-2.5 text-[11.5px] font-medium text-indigo-100 hover:bg-indigo-500/30"
+                                    : "w-8 border-slate-900/10 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#cbd5e1] dark:hover:text-white"
                             }`}
                         >
-                            {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                            <span>{focusMode ? (isZh ? "退出大屏" : "Exit") : isZh ? "影院大屏" : "Theater"}</span>
-                        </button>
-
-                        {/* Keyless Demo Mode CTA (available anytime when not connected to live API!) */}
-                        {connState === "idle" && (
-                            demoState === "playing" ? (
-                                <button
-                                    type="button"
-                                    onClick={() => stopDemoPlayback(false)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[11.5px] font-medium text-amber-200 transition hover:bg-amber-500/30"
-                                >
-                                    <Square className="h-3 w-3 fill-current" />
-                                    <span>{isZh ? "停止演示" : "Stop Demo"}</span>
-                                </button>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => void startDemoPlayback()}
-                                    title={isZh ? "无需 API Key，立即在影院大屏播放真实 AI 网页操作演示" : "No API key needed — replay a real interactive AI workflow in Theater mode"}
-                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
-                                        focusMode
-                                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
-                                            : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
-                                    }`}
-                                >
-                                    {demoState === "done" ? <RotateCcw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-                                    <span>
-                                        {demoState === "done"
-                                            ? isZh
-                                                ? "重播演示"
-                                                : "Replay Demo"
-                                            : isZh
-                                              ? "Demo 演示"
-                                              : "Demo Mode"}
-                                    </span>
-                                </button>
-                            )
-                        )}
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setKeyDraft(apiKey);
-                                setKeyModalOpen(true);
-                            }}
-                            title={
-                                keyInvalid
-                                    ? isZh
-                                        ? "Key 无效 · 点击修改"
-                                        : "Invalid Key · Fix"
-                                    : apiKey
-                                      ? isZh
-                                          ? "Gemini API Key 已就绪 · 点击修改"
-                                          : "Gemini API Key Ready · Click to edit"
-                                      : isZh
-                                        ? "填入 Gemini Key"
-                                        : "Set Gemini Key"
-                            }
-                            aria-label={
-                                keyInvalid
-                                    ? isZh
-                                        ? "Key 无效 · 点击修改"
-                                        : "Invalid Key · Fix"
-                                    : apiKey
-                                      ? isZh
-                                          ? "Key 已就绪"
-                                          : "Key Ready"
-                                      : isZh
-                                        ? "填入 Gemini Key"
-                                        : "Set Gemini Key"
-                            }
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition ${
-                                keyInvalid
-                                    ? "border-rose-500/45 bg-rose-500/15 text-rose-600 dark:text-rose-300"
-                                    : apiKey
-                                      ? focusMode
-                                          ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                                          : "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
-                                      : focusMode
-                                        ? "border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]"
-                                        : "border-slate-900/12 bg-white text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/12 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
-                            }`}
-                        >
-                            {keyInvalid ? <AlertCircle className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
-                            {apiKey && !keyInvalid ? (
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            ) : (
-                                <span>
-                                    {keyInvalid
-                                        ? isZh
-                                            ? "Key 无效"
-                                            : "Invalid Key"
-                                        : isZh
-                                          ? "填入 Key"
-                                          : "Set Key"}
-                                </span>
-                            )}
+                            {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-4 w-4" />}
+                            {focusMode && <span>{isZh ? "退出大屏" : "Exit"}</span>}
                         </button>
 
                         {connState === "connected" && (
@@ -2430,7 +2516,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             <button
                                 type="button"
                                 onClick={() => void startLiveSession()}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1 text-[12px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
                             >
                                 <Radio className="h-3.5 w-3.5" />
                                 <span>{isZh ? "开始实时对话" : "Start Live"}</span>
@@ -2445,7 +2531,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             : `Session ended (${model === GEMINI_LIVE_DUPLEX_1_MODEL ? "duplex-1" : "live-1"} · ${nowStamp()}).`,
                                     )
                                 }
-                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition ${
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition ${
                                     focusMode
                                         ? "border-rose-400/40 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
                                         : "border-rose-500/35 bg-rose-500/12 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
@@ -2467,17 +2553,17 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 </div>
             </div>
 
-            {/* Main Workspace — Split layout in normal mode (with foldable sidebar) & Full-Viewport Cinema Theater in Focus Mode */}
+            {/* Main Workspace — Clean 2-column split (zero redundant top chrome!) & Full-Viewport Cinema Theater in Focus Mode */}
             <main
                 className={
                     focusMode
                         ? "relative mx-auto flex w-full max-w-[1920px] flex-1 flex-col justify-between gap-2 px-3 py-2 sm:px-5 lg:min-h-0"
                         : `mx-auto grid grid-cols-1 items-stretch gap-3.5 ${
                               sidebarCollapsed
-                                  ? "max-w-[1680px] px-4 py-2.5 sm:px-5 lg:grid-cols-1 lg:py-3"
+                                  ? "max-w-[1680px] px-4 py-3 sm:px-5 lg:grid-cols-1"
                                   : webMode
-                                    ? "max-w-[1680px] px-4 py-2.5 sm:px-5 lg:grid-cols-[minmax(0,1.95fr)_minmax(340px,380px)] lg:py-3"
-                                    : "max-w-[1520px] px-4 py-2.5 sm:px-6 lg:grid-cols-[minmax(0,1.52fr)_minmax(360px,420px)] lg:py-3"
+                                    ? "max-w-[1680px] px-4 py-3 sm:px-5 lg:grid-cols-[minmax(0,1.98fr)_minmax(340px,380px)]"
+                                    : "max-w-[1520px] px-4 py-3 sm:px-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(360px,420px)]"
                           }`
                 }
             >
@@ -2487,77 +2573,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         focusMode ? "min-h-0 flex-1 items-center justify-center" : "justify-center"
                     }`}
                 >
-                    {/* Scene Switcher Tabs (hidden in Focus Mode since compact tabs are in the top strip) */}
-                    {!focusMode && (
-                        <div className="grid grid-cols-3 gap-1.5 xl:grid-cols-6">
-                            {(
-                                [
-                                    { id: "hotel" as StageMode, icon: MapPinned },
-                                    { id: "poster" as StageMode, icon: PanelsTopLeft },
-                                    { id: "sketch" as StageMode, icon: PenTool },
-                                    { id: "dashboard" as StageMode, icon: LayoutDashboard },
-                                    { id: "screen" as StageMode, icon: Monitor },
-                                    { id: "camera" as StageMode, icon: Camera },
-                                ] as const
-                            ).map(({ id, icon: Icon }) => {
-                                const cfg = EXPERIENCES[id];
-                                const active = stageMode === id;
-                                return (
-                                    <button
-                                        key={id}
-                                        type="button"
-                                        onClick={() => switchStageMode(id)}
-                                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition ${
-                                            active
-                                                ? "border-indigo-500/35 bg-indigo-500/[0.09] text-indigo-700 shadow-2xs dark:border-[#818cf8]/40 dark:bg-[#5e6ad2]/20 dark:text-white"
-                                                : "border-slate-900/10 bg-white text-slate-600 hover:border-slate-900/20 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
-                                        }`}
-                                    >
-                                        <Icon className="h-3.5 w-3.5 shrink-0" />
-                                        <span className="truncate">{isZh ? cfg.labelZh : cfg.labelEn}</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    )}
-
-                    {/* Fixed-Height Single-Line Scene Info + Telemetry Strip (hidden in Focus Mode) */}
-                    {!focusMode && (
-                        <div className="flex min-h-9 items-center justify-between gap-2 overflow-hidden rounded-xl border border-slate-900/[0.07] bg-white px-3 py-1.5 text-[12px] text-slate-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-[#a1a7b3] sm:h-9 sm:py-0">
-                            <span className="min-w-0 line-clamp-2 sm:line-clamp-1 sm:truncate">{isZh ? exp.shortDescZh : exp.shortDescEn}</span>
-                            <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
-                                <span
-                                    title={isZh ? "OpenDive 单帧 RGB 色度差分耗时" : "OpenDive per-frame chromatic diff latency"}
-                                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1]"
-                                >
-                                    <Activity className="h-3 w-3 text-emerald-500" />
-                                    {telemetry.diffMs}ms
-                                </span>
-                                <span
-                                    title={isZh ? "静止与冗余帧跳过比例（节省视觉流量）" : "Redundant frames skipped locally"}
-                                    className="hidden rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1] sm:inline-block"
-                                >
-                                    {isZh ? `跳帧 ${telemetry.skipPct}%` : `skip ${telemetry.skipPct}%`}
-                                </span>
-                                {Number(telemetry.roiSavePct) > 0 && (
-                                    <span
-                                        title={isZh ? "局部 ROI 区域裁剪节省的像素比例" : "Pixels saved by ROI crop"}
-                                        className="hidden rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300 md:inline-block"
-                                    >
-                                        ROI -{telemetry.roiSavePct}%
-                                    </span>
-                                )}
-                            </div>
-                        </div>
-                    )}
-
                     {/* Visual Stage Container */}
                     <div
                         className={`relative overflow-hidden rounded-2xl ${
                             focusMode
                                 ? "mx-auto w-full max-w-[calc((100vh-158px)*16/9)] border border-white/12 bg-[#141722] shadow-2xl shadow-black/60"
                                 : sidebarCollapsed
-                                  ? "linear-card mx-auto w-full max-w-[calc((100vh-220px)*16/9)]"
+                                  ? "linear-card mx-auto w-full max-w-[calc((100vh-156px)*16/9)]"
                                   : "linear-card"
                         }`}
                     >
@@ -3218,7 +3240,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     {micActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
                                     <span>{micActive ? (isZh ? "收音中" : "Mic On") : isZh ? "开麦说话" : "Mic"}</span>
                                 </button>
-                                {focusMode && (
+                                {focusMode ? (
                                     <button
                                         type="button"
                                         onClick={() => setChatDrawerOpen(false)}
@@ -3226,6 +3248,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                         className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-900/10 bg-white text-slate-500 transition hover:text-slate-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:text-white"
                                     >
                                         <X className="h-3.5 w-3.5" />
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSidebarCollapsed(true)}
+                                        aria-label={isZh ? "收起对话栏" : "Collapse chat sidebar"}
+                                        title={isZh ? "收起对话栏以放大演示屏" : "Fold sidebar to widen stage"}
+                                        className="hidden h-7 w-7 items-center justify-center rounded-lg border border-slate-900/10 bg-white text-slate-500 transition hover:text-slate-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:text-white lg:inline-flex"
+                                    >
+                                        <PanelRightClose className="h-3.5 w-3.5" />
                                     </button>
                                 )}
                             </div>

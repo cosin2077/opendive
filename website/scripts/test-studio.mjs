@@ -90,12 +90,12 @@ try {
     }
     const tap = (label) => tool("click_at", { label });
     await click("酒店地图");
-    await click("音色/传输");
+    await page.getByRole("button", { name: /设置（模型、音色、传输与 Key）/ }).click();
     await page
         .locator("select")
         .filter({ has: page.locator("option[value=ws]") })
         .selectOption("ws");
-    await click("音色/传输");
+    await page.getByRole("button", { name: /设置（模型、音色、传输与 Key）/ }).click();
     await click("开始实时对话");
     await page.getByPlaceholder("AIzaSy...").fill("fixture");
     await page.getByPlaceholder("AIzaSy...").press("Enter");
@@ -186,7 +186,7 @@ try {
     assert.equal(await page.locator(".od-title span").textContent(), "山野公路");
     assert.equal(await page.locator(".od-button").evaluate((e) => e.style.background), "rgb(35, 52, 152)");
     await click("退出大屏");
-    await click("画板边画边聊");
+    await click("画板");
     assert.equal(await page.locator(".od-page-root").count(), 0);
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto("http://od.localhost/studio/");
