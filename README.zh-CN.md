@@ -10,7 +10,7 @@ OpenDive 位于宿主 Agent（浏览器扩展、Playwright/MCP 服务或 Claude 
 - **跨模态混合路由器（`decideObservation`）**：普通结构化 DOM 页面保持 **0 截图**（`dom-only`），仅在进入 `<canvas>`、地图、图表、像素静默变化或操作停滞时自动切换 `visual-priority` / `dom+crop` / `dom+full`。
 - **`256×144` 三通道 RGB 色度网格差分 + ROI 局部裁剪 + 隐私遮罩**：精准捕获等亮度红/绿变色（传统灰度门控会漏检），零成本过滤闪烁文本光标，编码前物理涂黑敏感区域，并仅裁剪变化区域上传。
 - **SafetyGate v2.1 安全门控**：阻断混淆 POSIX/Windows 破坏性命令（NFKC / 隐形字符 / 西里尔-希腊同形字归一化），强制 11 种语言高风险动作确认，并豁免高危弹窗内的安全取消按钮（`Cancel` / `取消`）。
-- **零外部依赖、原生支持 MCP 接入 Coding Agent**：支持 **Gemini Vision / Gemini Live** 与 **OpenAI 兼容视觉模型**，内置 **`opendive-mcp`** 服务（`@opendive/stream/mcp`）与 **ROI `0..1000` 坐标标尺 + 局部放大精修定位器**（`createVisualGrounder`），可直接挂载至 Claude Code / Codex / Antigravity / Cursor / Hermes。
+- **零外部依赖、原生支持 Gemini Live 1 / Duplex 1 与 MCP**：支持 **Gemini Vision**、**Gemini Live 1（`gemini-live-1` GA）与 Gemini Live Duplex 1（`gemini-live-duplex-1` WebRTC/WS 全双工音视频屏幕协作）**及 **OpenAI 兼容视觉模型**，内置 **`opendive-mcp`** 服务（`@opendive/stream/mcp`）与 **ROI `0..1000` 坐标标尺 + 局部放大精修定位器**（`createVisualGrounder`），可直接挂载至 Claude Code / Codex / Antigravity / Cursor / Hermes。
 
 ---
 
@@ -45,12 +45,12 @@ OpenDive 位于宿主 Agent（浏览器扩展、Playwright/MCP 服务或 Claude 
 
 ```sh
 pnpm install
-pnpm check       # TypeScript 编译检查 + 43 项单元测试 + CLI 示例回归
+pnpm check       # TypeScript 编译检查 + 51 项单元测试 + CLI 示例回归
 ```
 
 ### 1. 启动交互式 Visual Studio 网页工作台（推荐）
 
-在浏览器中直观体验色度网格差分、ROI 裁剪框、闪烁光标过滤、隐私遮罩、中英 0-LLM 快车道、安全门控以及真实 Gemini/OpenAI 视觉分析：
+在浏览器中直观体验色度网格差分、ROI 裁剪框、闪烁光标过滤、隐私遮罩、中英 0-LLM 快车道、安全门控、真实 Gemini/OpenAI 视觉分析以及 **Gemini Live 1 / Duplex 1 实时屏幕协作**：
 
 ```sh
 pnpm studio      # 打开 http://127.0.0.1:4173（别名：pnpm dev）
@@ -59,13 +59,15 @@ pnpm studio      # 打开 http://127.0.0.1:4173（别名：pnpm dev）
 - **Tab 1（免 API Key）**：内置可涂鸦仪表盘（也支持共享真实浏览器标签页），实时对比原始画面与 OpenDive 遮罩/绿色 ROI 裁剪帧与省流比例。
 - **Tab 2（免 API Key）**：输入中英文指令或调节页面状态滑块，微秒级观察 0-LLM 命中、SafetyGate v2.1 与 Hybrid 路由决策。
 - **Tab 3（可选配置 `.env`）**：通过本地 Node 代理把隐私遮罩全帧或 ROI 裁剪图发给真实 **Gemini / OpenAI 兼容模型**（密钥绝不暴露给浏览器）。
+- **Tab 4（可选配置 `.env`）**：**Gemini Live 1 / Duplex 1 实时屏幕协作**，支持 **WebRTC**（1 FPS 隐私遮罩画布视频轨 + 麦克风回声消除 + 语音实时播放）与 **WebSocket**（200ms 自动静音保活 + 3 行滚动双工字幕），服务端仅签发单会话临时 `auth_token`。
 
-### 2. 运行 3 个极简 CLI 示例
+### 2. 运行 4 个极简 CLI 示例
 
 ```sh
 pnpm example:diff     # 免 Key：等亮度红绿变色捕获、闪烁光标跳过、隐私涂黑、ROI 省流 96%
 pnpm example:hybrid   # 免 Key：4 象限混合路由、中英 0-LLM 瞬时命中、SafetyGate v2.1 拦截
 pnpm example:gemini   # 需 .env：自动裁剪变色 ROI 并调用真实 Gemini / OpenAI 视觉识别
+pnpm example:duplex   # 需 .env：Live Interactions API 实测 gemini-live-1 GA + gemini-live-duplex-1
 ```
 
 ---

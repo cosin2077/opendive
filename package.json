@@ -1,6 +1,6 @@
 {
   "name": "@opendive/stream",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-dependency hybrid visual perception stream, zero-LLM instant lane, and safety orchestrator for browser & coding agents",
   "license": "MIT",
   "repository": {
@@ -19,6 +19,8 @@
     "multimodal",
     "vision-stream",
     "gemini-live",
+    "gemini-live-duplex",
+    "webrtc",
     "roi-crop",
     "safety-gate"
   ],
@@ -96,6 +98,7 @@
     "example:diff": "pnpm run build && node examples/01-stream-diff-and-roi.mjs",
     "example:hybrid": "pnpm run build && node examples/02-hybrid-instant-safety.mjs",
     "example:gemini": "pnpm run build && node examples/03-gemini-vision.mjs",
+    "example:duplex": "pnpm run build && node examples/04-gemini-live-duplex.mjs",
     "build": "tsc -p tsconfig.json",
     "test": "pnpm run build && node --test test/*.test.mjs",
     "demo": "pnpm run build && node playground/build.mjs",

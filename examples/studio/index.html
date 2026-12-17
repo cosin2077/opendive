@@ -148,6 +148,22 @@
     border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; font-size: 13px;
   }
   .setup-banner code { font-family: var(--mono); background: rgba(0,0,0,0.35); padding: 2px 5px; border-radius: 4px; }
+  select {
+    background: #0a1019; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font: 12.5px inherit; outline: none;
+  }
+  .captions-box {
+    background: #090e15; border: 1px solid var(--border); border-radius: 9px;
+    padding: 12px 14px; min-height: 112px; display: flex; flex-direction: column;
+    justify-content: flex-end; gap: 7px; margin-bottom: 12px;
+  }
+  .caption-row { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; line-height: 1.45; }
+  .caption-badge {
+    flex: none; font: 700 10.5px var(--mono); padding: 2px 6px; border-radius: 5px; text-transform: uppercase;
+  }
+  .caption-badge.user { background: rgba(56,189,248,0.2); color: #38bdf8; }
+  .caption-badge.model { background: rgba(34,197,94,0.2); color: #4ade80; }
+  button.btn.danger { background: rgba(239,68,68,0.18); border-color: var(--danger); color: #fca5a5; }
 </style>
 </head>
 <body>
@@ -156,7 +172,7 @@
     <div class="brand">
       <div class="logo">OD</div>
       <div>
-        <h1>OpenDive Visual Studio <small>@opendive/stream v0.2.1 · 混合视觉流 / 0-LLM 瞬时直达 / 安全门控 / 多模态 LLM</small></h1>
+        <h1>OpenDive Visual Studio <small>@opendive/stream v0.4.0 · 混合视觉流 / 0-LLM 瞬时直达 / 安全门控 / Gemini Live 1 &amp; Duplex 1</small></h1>
       </div>
     </div>
     <div class="llm-pill" id="llm-pill"><span class="dot" id="llm-dot"></span><span id="llm-status">检查本地 .env 配置…</span></div>
@@ -166,6 +182,7 @@
     <button class="tab active" data-tab="vision">1. 实时视觉流 &amp; ROI 差分可视化（免 Key）</button>
     <button class="tab" data-tab="hybrid">2. 混合路由 · 0-LLM 瞬时直达 · 安全门控（免 Key）</button>
     <button class="tab" data-tab="llm">3. 接入真实 Gemini / OpenAI 视觉分析</button>
+    <button class="tab" data-tab="live">4. Gemini Live 1 / Duplex 1 实时屏幕协作</button>
   </div>
 
   <!-- TAB 1: VISUAL STREAM & ROI DIFF -->
@@ -271,6 +288,72 @@
         <div class="card-head">模型实时返回 &amp; 带宽/Token 统计<span id="llm-usage">—</span></div>
         <div class="card-body">
           <div class="result-box reply-md" id="llm-reply" style="min-height:260px">点击左侧按钮，直接通过本地 Node 代理调用你在 .env 中配置的 Gemini / OpenAI 兼容多模态模型。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: GEMINI LIVE 1 & DUPLEX 1 REAL-TIME SCREEN CO-WORKING -->
+  <section class="panel-view" id="tab-live">
+    <div id="live-setup-hint" class="setup-banner" style="display:none">
+      Tab 4 需要本地 <code>.env</code> 中配置 <code>GEMINI_API_KEY</code>。服务端仅签发单会话临时 <code>auth_token</code>（<code>store: false</code>），长效 API Key 绝不离开本地 Node 进程。
+    </div>
+
+    <div class="toolbar">
+      <label style="font-size:12px;color:var(--muted)">模型：
+        <select id="live-model">
+          <option value="gemini-live-duplex-1">gemini-live-duplex-1（全双工音视频屏幕协作 · 1M 上下文）</option>
+          <option value="gemini-live-1">gemini-live-1（GA · 70+ 语种 · 文本/语音/视频回合制）</option>
+        </select>
+      </label>
+      <label style="font-size:12px;color:var(--muted)">传输：
+        <select id="live-transport">
+          <option value="webrtc">WebRTC（推荐：原生音频播放 + 遮罩画布视频轨）</option>
+          <option value="ws">WebSocket（免麦克风模式：自动静音保活 + 文本提问）</option>
+        </select>
+      </label>
+      <label style="font-size:12px;color:var(--muted)">音色：
+        <select id="live-voice">
+          <option value="Puck">Puck</option>
+          <option value="Aoede">Aoede</option>
+          <option value="Charon">Charon</option>
+          <option value="Kore">Kore</option>
+          <option value="Fenrir">Fenrir</option>
+        </select>
+      </label>
+      <label style="font-size:12.5px"><input type="checkbox" id="live-grid" /> 0..1000 坐标标尺</label>
+      <label style="font-size:12.5px"><input type="checkbox" id="live-mic" checked /> 启用麦克风 (WebRTC)</label>
+      <button class="btn primary" id="btn-live-start">启动实时屏幕协作</button>
+      <button class="btn danger" id="btn-live-stop" disabled>断开会话</button>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">发送给 Gemini 的隐私遮罩实时流（1 FPS）<span id="live-state">未连接</span></div>
+        <canvas class="stage" id="live-preview-canvas" width="640" height="360"></canvas>
+        <div class="card-body" style="padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <button class="btn" id="btn-live-flip">切换状态灯颜色</button>
+          <button class="btn" id="btn-live-toast">触发局部通知</button>
+          <button class="btn" id="btn-live-share">共享真实浏览器/桌面</button>
+          <span style="font-size:11.5px;color:var(--muted)">敏感区域在进入 WebRTC/WS 编码器前已物理涂黑</span>
+        </div>
+        <audio id="live-audio" autoplay playsinline></audio>
+      </div>
+
+      <div class="card">
+        <div class="card-head">3 行滚动双工字幕（Rolling Captions）&amp; 实时交互<span id="live-meta">待连接</span></div>
+        <div class="card-body">
+          <div class="captions-box" id="live-captions">
+            <div style="color:var(--muted);font-size:12.5px">启动会话后，双工重叠语音字幕会实时滚动显示在此（最多保留 3 行，自动过滤 interim 草稿）。</div>
+          </div>
+          <div class="input-row">
+            <input type="text" id="live-text-input" value="请看当前屏幕，左侧状态灯现在是什么颜色？右上角密钥被遮罩了吗？" placeholder="输入文本提问（仅 gemini-live-1 支持；Duplex 1 请直接开口说话）" />
+            <button class="btn primary" id="btn-live-send" disabled>发送文本</button>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px" id="live-mode-note">
+            提示：<code>gemini-live-duplex-1</code> 为全双工语音视频模型（按分钟计费，支持随时打断，不接受离散文本输入）；如需打字测试请切换至 <code>gemini-live-1</code>。
+          </div>
+          <div class="log-list" id="live-log" style="max-height:175px;border:1px solid var(--border);border-radius:8px"></div>
         </div>
       </div>
     </div>

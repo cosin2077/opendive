@@ -13,6 +13,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import {
+  createLiveInteraction,
+  exchangeWebRtcOffer,
+  GEMINI_LIVE_1_MODEL,
+  GEMINI_LIVE_DUPLEX_1_MODEL,
+} from '@opendive/stream/gemini'
 import { createVisionClient, describeLlmConfig, parseDotEnv, resolveLlmConfig } from '@opendive/stream/llm'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -33,6 +39,7 @@ function loadEnv() {
 const env = loadEnv()
 const llmConfig = resolveLlmConfig(env)
 const visionClient = llmConfig ? createVisionClient(llmConfig) : null
+const geminiApiKey = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || ''
 
 const portArgIdx = process.argv.indexOf('--port')
 const PORT = Number(
@@ -91,7 +98,76 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/api/config') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify(describeLlmConfig(llmConfig)))
+    res.end(
+      JSON.stringify({
+        ...describeLlmConfig(llmConfig),
+        geminiLiveReady: Boolean(geminiApiKey),
+        liveModels: [GEMINI_LIVE_DUPLEX_1_MODEL, GEMINI_LIVE_1_MODEL],
+      }),
+    )
+    return
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/live/session') {
+    if (!geminiApiKey) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: 'GEMINI_API_KEY is required in .env for Gemini Live 1 / Duplex 1.' }))
+      return
+    }
+    try {
+      const body = await readJsonBody(req)
+      const model =
+        body.model === GEMINI_LIVE_1_MODEL || body.model === GEMINI_LIVE_DUPLEX_1_MODEL
+          ? body.model
+          : GEMINI_LIVE_DUPLEX_1_MODEL
+      const voice = typeof body.voice === 'string' && body.voice ? body.voice : 'Puck'
+      const language = typeof body.language === 'string' && body.language ? body.language : 'en-US'
+      const thinkingLevel =
+        body.thinkingLevel === 'minimal' ||
+        body.thinkingLevel === 'low' ||
+        body.thinkingLevel === 'medium' ||
+        body.thinkingLevel === 'high'
+          ? body.thinkingLevel
+          : 'low'
+      const created = await createLiveInteraction({
+        apiKey: geminiApiKey,
+        model,
+        systemInstruction:
+          typeof body.systemInstruction === 'string' && body.systemInstruction.trim()
+            ? body.systemInstruction.trim()
+            : 'You are an OpenDive real-time screen co-working assistant. Be concise, natural, and observant.',
+        thinkingLevel,
+        speechConfig: [{ voice, language }],
+        mintAuthToken: true,
+      })
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(created))
+    } catch (err) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }))
+    }
+    return
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/live/webrtc') {
+    try {
+      const body = await readJsonBody(req)
+      if (!body.interactionId || !body.authToken || !body.offerSdp) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: 'interactionId, authToken, and offerSdp are required.' }))
+        return
+      }
+      const answer = await exchangeWebRtcOffer({
+        interactionId: String(body.interactionId),
+        authToken: String(body.authToken),
+        offerSdp: String(body.offerSdp),
+      })
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(answer))
+    } catch (err) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }))
+    }
     return
   }
 
@@ -130,6 +206,11 @@ server.listen(PORT, '127.0.0.1', () => {
     summary.configured
       ? `  LLM Vision Proxy: READY (${summary.provider} / ${summary.model})`
       : `  LLM Vision Proxy: OFFLINE (copy .env.example -> .env and set GEMINI_API_KEY to enable Tab 3)`,
+  )
+  console.log(
+    geminiApiKey
+      ? `  Gemini Live 1 / Duplex 1: READY (ephemeral auth_token + WebRTC signaling proxy active)`
+      : `  Gemini Live 1 / Duplex 1: OFFLINE (set GEMINI_API_KEY in .env to enable Tab 4)`,
   )
   console.log(`  Press Ctrl+C to stop.\n`)
 })

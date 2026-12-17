@@ -50,9 +50,71 @@ console.log(reply.text, reply.latencyMs, reply.usage)
 
 ---
 
-## 3. Mode B — Real-Time Bidirectional Stream (`@opendive/stream/gemini` + `/session`)
+## 3. Mode B — Gemini Live 1 & Gemini Live Duplex 1 (Live Interactions API · Recommended)
 
-Best for **always-on live video/audio sessions** (Gemini Live WebSocket) where you want 1 FPS throttled streaming, automatic ROI cropping for small changes, `contextWindowCompression` (past 2 min), and `sessionResumption` (past 10 min):
+`@opendive/stream/gemini` ships a **zero-dependency** Live Interactions API (`v1beta`) adapter supporting both:
+- **`gemini-live-1` (GA)**: 70+ languages (including Chinese), turn-based text + audio + 1 FPS video, `128K` context, per-token billing.
+- **`gemini-live-duplex-1`**: Full-duplex audio-visual co-working peer, continuous 1 FPS vision, `1M` context, natural interruptions, billed per minute + thinking tokens (Live Interactions API only).
+
+### Server side (mint ephemeral `auth_token`, `store: false`)
+
+```ts
+import { createLiveInteraction, GEMINI_LIVE_DUPLEX_1_MODEL } from '@opendive/stream/gemini'
+
+const session = await createLiveInteraction({
+  apiKey: process.env.GEMINI_API_KEY!,
+  model: GEMINI_LIVE_DUPLEX_1_MODEL, // or 'gemini-live-1'
+  systemInstruction: 'You are a concise real-time screen co-working assistant.',
+  thinkingLevel: 'low',
+  speechConfig: [{ voice: 'Puck', language: 'en-US' }],
+  mintAuthToken: true,
+})
+// Send ONLY { interactionId, authToken } to the browser — never GEMINI_API_KEY.
+```
+
+### Browser WebRTC (Privacy-masked screen track + Duplex 1)
+
+```ts
+import { createStream } from '@opendive/stream'
+import { attachVideo, createMaskedVideoTrack } from '@opendive/stream/browser'
+import { exchangeWebRtcOffer } from '@opendive/stream/gemini'
+
+const stream = createStream({
+  sourceId: 'screen-cowork',
+  maxFps: 1,
+  masks: [{ x: 0.67, y: 0.04, width: 0.30, height: 0.16 }],
+})
+await attachVideo(stream, displayTrack, { sampleFps: 4 })
+const { track: maskedTrack } = createMaskedVideoTrack(stream, { fps: 1, overlayGrid: true })
+pc.addTrack(maskedTrack) // Secrets are physically zeroed before WebRTC encoding
+```
+
+### WebSocket (`createDive` + automatic 200ms silence keepalive on Duplex 1)
+
+```ts
+import { createDive } from '@opendive/stream/session'
+import { geminiLiveInteractions, GEMINI_LIVE_1_MODEL } from '@opendive/stream/gemini'
+
+const dive = createDive({
+  sourceId: 'live-screen',
+  maxFps: 1,
+  provider: geminiLiveInteractions({
+    interactionId: session.interactionId,
+    authToken: session.authToken,
+    model: GEMINI_LIVE_1_MODEL, // Duplex 1 auto-enables 200ms zero-PCM silence keepalive
+    overlayGrid: true,
+    onAudioChunk: b64 => play24kPcm(b64),
+  }),
+  onEvent: ev => console.log(ev),
+})
+await dive.start()
+```
+
+---
+
+## 4. Legacy Mode C — `BidiGenerateContent` WebSocket (`geminiLive`)
+
+If you already use `@google/genai`'s legacy `ai.live.connect()` WebSocket (note: `gemini-live-duplex-1` requires Live Interactions above):
 
 ```ts
 import { GoogleGenAI, Modality } from '@google/genai'
@@ -92,7 +154,7 @@ await dive.start()
 
 ---
 
-## 4. Using Local Models (Ollama / vLLM / LM Studio)
+## 5. Using Local Models (Ollama / vLLM / LM Studio)
 
 Point the OpenAI-compatible variables at your local server:
 

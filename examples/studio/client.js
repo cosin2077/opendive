@@ -1,6 +1,13 @@
-import { createStream, cropPixels } from '@opendive/stream'
+import { createStream, cropPixels, overlayCoordinateGrid } from '@opendive/stream'
+import {
+  createRollingCaptions,
+  GEMINI_LIVE_1_MODEL,
+  GEMINI_LIVE_DUPLEX_1_MODEL,
+  geminiLiveInteractions,
+} from '@opendive/stream/gemini'
 import { decideObservation } from '@opendive/stream/hybrid'
 import { createSafetyGate, matchInstantAction } from '@opendive/stream/orchestrator'
+import { createDive } from '@opendive/stream/session'
 
 const $ = id => document.getElementById(id)
 
@@ -16,20 +23,23 @@ document.querySelectorAll('.tab').forEach(btn => {
 
 // --- Check Local LLM Config Status (never receives API key) ---
 let llmConfigured = false
+let geminiLiveReady = false
 async function refreshLlmStatus() {
   try {
     const res = await fetch('/api/config')
     const cfg = await res.json()
     llmConfigured = Boolean(cfg.configured)
+    geminiLiveReady = Boolean(cfg.geminiLiveReady)
     if (cfg.configured) {
       $('llm-dot').classList.add('ok')
-      $('llm-status').textContent = `${cfg.provider} · ${cfg.model}`
+      $('llm-status').textContent = `${cfg.provider} · ${cfg.model}${geminiLiveReady ? ' · Live/Duplex Ready' : ''}`
       $('llm-setup-hint').style.display = 'none'
     } else {
       $('llm-dot').classList.remove('ok')
       $('llm-status').textContent = '离线演示模式（未配置 .env API Key）'
       $('llm-setup-hint').style.display = 'block'
     }
+    $('live-setup-hint').style.display = geminiLiveReady ? 'none' : 'block'
   } catch {
     $('llm-status').textContent = '无法连接本地代理'
   }
@@ -101,6 +111,7 @@ function buildStream() {
 function renderDeliveredFrame(frame) {
   const img = new ImageData(new Uint8ClampedArray(frame.rgba), frame.width, frame.height)
   octx.putImageData(img, 0, 0)
+  if (typeof syncLivePreview === 'function') syncLivePreview(frame)
 
   // Highlight privacy mask outline
   if (maskEnabled) {
@@ -513,3 +524,317 @@ $('btn-quick-flip-ask').addEventListener('click', async () => {
   await new Promise(r => setTimeout(r, 260))
   await askVisionModel()
 })
+
+// ============================================================================
+// TAB 4: Gemini Live 1 & Duplex 1 Real-Time Screen Co-Working (WebRTC + WS)
+// ============================================================================
+const livePreviewCanvas = $('live-preview-canvas')
+const lpctx = livePreviewCanvas.getContext('2d')
+const liveCaptionsReducer = createRollingCaptions({ maxRows: 3, silenceSplitMs: 900, maxWordsPerRow: 14 })
+
+let livePc = null
+let liveDc = null
+let liveMicStream = null
+let liveCanvasTrack = null
+let liveDive = null
+let liveWsFeedTimer = null
+let liveAudioCtx = null
+let liveNextAudioAt = 0
+let liveActiveModel = GEMINI_LIVE_DUPLEX_1_MODEL
+
+function syncLivePreview(frame) {
+  if (!lpctx || !frame) return
+  const out = $('live-grid')?.checked ? overlayCoordinateGrid(frame) : frame
+  lpctx.putImageData(new ImageData(new Uint8ClampedArray(out.rgba), out.width, out.height), 0, 0)
+}
+
+function appendLiveLog(tagClass, tagText, msg) {
+  const el = $('live-log')
+  const row = document.createElement('div')
+  row.className = 'log-item'
+  row.innerHTML = `<span class="tag ${tagClass}">${tagText}</span>${msg}`
+  el.prepend(row)
+  while (el.children.length > 40) el.removeChild(el.lastChild)
+}
+
+function renderRollingCaptions(rows) {
+  const box = $('live-captions')
+  if (!rows.length) {
+    box.innerHTML = '<div style="color:var(--muted);font-size:12.5px">已连接，等待语音或文本对话字幕…</div>'
+    return
+  }
+  box.innerHTML = rows
+    .map(
+      r =>
+        `<div class="caption-row"><span class="caption-badge ${r.source}">${r.source === 'user' ? 'YOU' : 'GEMINI'}</span><span>${r.text.replace(/</g, '&lt;')}</span></div>`,
+    )
+    .join('')
+}
+
+function playPcm24kBase64(b64) {
+  try {
+    if (!liveAudioCtx) {
+      liveAudioCtx = new AudioContext({ sampleRate: 24000 })
+      liveNextAudioAt = liveAudioCtx.currentTime
+    }
+    if (liveAudioCtx.state === 'suspended') void liveAudioCtx.resume()
+    const bin = atob(b64)
+    const samples = Math.floor(bin.length / 2)
+    const f32 = new Float32Array(samples)
+    for (let i = 0; i < samples; i++) {
+      let v = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8)
+      if (v >= 0x8000) v -= 0x10000
+      f32[i] = v / 32768
+    }
+    const buf = liveAudioCtx.createBuffer(1, samples, 24000)
+    buf.copyToChannel(f32, 0)
+    const src = liveAudioCtx.createBufferSource()
+    src.buffer = buf
+    src.connect(liveAudioCtx.destination)
+    const now = liveAudioCtx.currentTime
+    if (liveNextAudioAt < now) liveNextAudioAt = now + 0.02
+    src.start(liveNextAudioAt)
+    liveNextAudioAt += buf.duration
+  } catch {}
+}
+
+function updateLiveSendUi(connected) {
+  const isDuplex = $('live-model').value === GEMINI_LIVE_DUPLEX_1_MODEL
+  const isWs = $('live-transport').value === 'ws'
+  $('btn-live-send').disabled = !connected || isDuplex
+  $('live-text-input').disabled = isDuplex
+  $('live-mode-note').innerHTML = isDuplex
+    ? '提示：<code>gemini-live-duplex-1</code> 为全双工语音视频模型（按分钟计费，支持随时打断，不接受离散文本输入）；如需打字测试请切换至 <code>gemini-live-1</code>。'
+    : `提示：<code>gemini-live-1</code> 支持 70+ 语种与文本/语音/视频回合制交互（当前传输：<code>${isWs ? 'WebSocket' : 'WebRTC DataChannel'}</code>）。`
+}
+
+function stopLiveSession(reason = '已断开') {
+  clearInterval(liveWsFeedTimer)
+  liveWsFeedTimer = null
+  try {
+    if (liveDc && liveDc.readyState === 'open') {
+      liveDc.send(JSON.stringify({ event_type: 'interaction.complete' }))
+    }
+  } catch {}
+  try { liveDc?.close() } catch {}
+  try { livePc?.close() } catch {}
+  liveMicStream?.getTracks().forEach(t => t.stop())
+  liveCanvasTrack?.stop()
+  liveDive?.close()
+  livePc = null
+  liveDc = null
+  liveMicStream = null
+  liveCanvasTrack = null
+  liveDive = null
+  $('live-audio').srcObject = null
+  $('btn-live-start').disabled = false
+  $('btn-live-stop').disabled = true
+  $('live-state').textContent = reason
+  updateLiveSendUi(false)
+}
+
+async function startLiveSession() {
+  if (!geminiLiveReady) {
+    appendLiveLog('tag-deny', 'CONFIG', '未检测到 GEMINI_API_KEY，请在本地 .env 中配置后重启 pnpm studio')
+    return
+  }
+  stopLiveSession('正在建立会话…')
+  liveCaptionsReducer.clear()
+  renderRollingCaptions([])
+  $('btn-live-start').disabled = true
+
+  const model = $('live-model').value
+  const transport = $('live-transport').value
+  const voice = $('live-voice').value
+  liveActiveModel = model
+
+  try {
+    appendLiveLog('tag-info', 'SESSION', `请求服务端签发临时 auth_token (${model})…`)
+    const sessionRes = await fetch('/api/live/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        voice,
+        language: model === GEMINI_LIVE_1_MODEL ? 'zh-CN' : 'en-US',
+        thinkingLevel: 'low',
+      }),
+    })
+    const session = await sessionRes.json()
+    if (!sessionRes.ok) throw new Error(session.error || `HTTP ${sessionRes.status}`)
+    $('live-meta').textContent = `${model} · ${transport.toUpperCase()} · ${session.interactionId.slice(0, 12)}…`
+    appendLiveLog('tag-pass', 'TOKEN', `已获得临时 auth_token (store=false)`)
+
+    if (latestFrame) syncLivePreview(latestFrame)
+
+    if (transport === 'webrtc') {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+      livePc = pc
+
+      pc.ontrack = ev => {
+        if (ev.track.kind === 'audio') {
+          $('live-audio').srcObject = ev.streams[0] || new MediaStream([ev.track])
+          appendLiveLog('tag-pass', 'AUDIO', '已接入 Gemini 实时语音输出轨')
+        }
+      }
+      pc.onconnectionstatechange = () => {
+        $('live-state').textContent = `WebRTC: ${pc.connectionState}`
+        if (pc.connectionState === 'connected') {
+          appendLiveLog('tag-pass', 'WEBRTC', '端到端音视频协作已连通！')
+          $('btn-live-stop').disabled = false
+          updateLiveSendUi(true)
+        } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          stopLiveSession(`WebRTC ${pc.connectionState}`)
+        }
+      }
+
+      // DataChannel "events" MUST be created before createOffer()
+      const dc = pc.createDataChannel('events')
+      liveDc = dc
+      dc.onopen = () => appendLiveLog('tag-info', 'DC', 'events DataChannel 已就绪')
+      dc.onmessage = ev => {
+        try {
+          const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : new TextDecoder().decode(ev.data))
+          if (msg.event_type?.startsWith('output.transcript.')) {
+            renderRollingCaptions(liveCaptionsReducer.handleEvent(msg))
+          } else if (msg.event_type === 'output.interrupted') {
+            appendLiveLog('tag-warn', 'BARGE-IN', '检测到实时语音打断')
+          } else if (msg.event_type === 'error') {
+            appendLiveLog('tag-deny', 'ERROR', msg.error?.message || 'Live error')
+          } else if (msg.event_type === 'interaction.requires_reconnection') {
+            appendLiveLog('tag-warn', 'RECONNECT', '收到服务端重连信号')
+          }
+        } catch {}
+      }
+
+      // Attach privacy-masked canvas track (1 FPS)
+      const canvasStream = livePreviewCanvas.captureStream(1)
+      liveCanvasTrack = canvasStream.getVideoTracks()[0]
+      if (liveCanvasTrack) pc.addTrack(liveCanvasTrack, canvasStream)
+
+      // Optional microphone with echo cancellation
+      if ($('live-mic').checked && navigator.mediaDevices?.getUserMedia) {
+        try {
+          liveMicStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          })
+          for (const t of liveMicStream.getAudioTracks()) pc.addTrack(t, liveMicStream)
+          appendLiveLog('tag-pass', 'MIC', '麦克风已连接（回声消除开启）')
+        } catch {
+          pc.addTransceiver('audio', { direction: 'recvonly' })
+          appendLiveLog('tag-warn', 'MIC', '麦克风未授权，已降级为仅接收音频')
+        }
+      } else {
+        pc.addTransceiver('audio', { direction: 'recvonly' })
+      }
+
+      const offer = await pc.createOffer()
+      await pc.setLocalDescription(offer)
+      await new Promise(resolve => {
+        if (pc.iceGatheringState === 'complete') return resolve()
+        const timer = setTimeout(resolve, 1500)
+        pc.onicegatheringstatechange = () => {
+          if (pc.iceGatheringState === 'complete') {
+            clearTimeout(timer)
+            resolve()
+          }
+        }
+      })
+
+      const rtcRes = await fetch('/api/live/webrtc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          interactionId: session.interactionId,
+          authToken: session.authToken,
+          offerSdp: pc.localDescription.sdp,
+        }),
+      })
+      const rtcData = await rtcRes.json()
+      if (!rtcRes.ok) throw new Error(rtcData.error || `HTTP ${rtcRes.status}`)
+      await pc.setRemoteDescription({ type: 'answer', sdp: rtcData.answerSdp })
+      $('live-state').textContent = 'WebRTC 正在协商 ICE…'
+      $('btn-live-stop').disabled = false
+    } else {
+      // WebSocket transport via OpenDive `createDive` + `geminiLiveInteractions`
+      liveDive = createDive({
+        sourceId: 'studio-live-ws',
+        maxFps: 1,
+        masks: maskEnabled ? [MASK_RECT] : [],
+        provider: geminiLiveInteractions({
+          interactionId: session.interactionId,
+          model,
+          authToken: session.authToken,
+          overlayGrid: $('live-grid').checked,
+          onAudioChunk: b64 => playPcm24kBase64(b64),
+          onRawEvent: msg => {
+            if (msg.event_type?.startsWith('output.transcript.')) {
+              renderRollingCaptions(liveCaptionsReducer.handleEvent(msg))
+            } else if (msg.event_type === 'usage_update') {
+              appendLiveLog('tag-info', 'USAGE', `total=${msg.total_tokens ?? '?'} tokens`)
+            } else if (msg.event_type === 'error') {
+              appendLiveLog('tag-deny', 'ERROR', msg.error?.message || 'WS error')
+            }
+          },
+        }),
+        onEvent: ev => {
+          if (ev.type === 'frameSent') {
+            appendLiveLog('tag-pass', 'VIDEO', `已发送遮罩帧 #${ev.id} (1 FPS)`)
+          } else if (ev.type === 'turnComplete') {
+            appendLiveLog('tag-info', 'TURN', '本轮回复完成')
+          } else if (ev.type === 'error') {
+            appendLiveLog('tag-deny', 'ERROR', String(ev.error))
+          }
+        },
+      })
+      await liveDive.start()
+      $('live-state').textContent =
+        model === GEMINI_LIVE_DUPLEX_1_MODEL ? 'WS 已连接（200ms 自动静音保活中）' : 'WS 已连接（可发文本+1FPS画面）'
+      $('btn-live-stop').disabled = false
+      updateLiveSendUi(true)
+      appendLiveLog('tag-pass', 'WS', `Live Interactions WebSocket 已连通 (${model})`)
+
+      // Push current source frame into liveDive every 1.1s
+      const pushOnce = () => {
+        if (!liveDive || liveDive.state !== 'running') return
+        const imgData = sctx.getImageData(0, 0, W, H)
+        liveDive.stream.push({ width: W, height: H, rgba: imgData.data }, performance.now())
+      }
+      pushOnce()
+      liveWsFeedTimer = setInterval(pushOnce, 1100)
+    }
+  } catch (err) {
+    appendLiveLog('tag-deny', 'FAILED', err.message || String(err))
+    stopLiveSession('连接失败')
+  }
+}
+
+$('btn-live-start').addEventListener('click', startLiveSession)
+$('btn-live-stop').addEventListener('click', () => stopLiveSession('已手动断开'))
+$('live-model').addEventListener('change', () => updateLiveSendUi(Boolean(livePc || liveDive)))
+$('live-transport').addEventListener('change', () => updateLiveSendUi(Boolean(livePc || liveDive)))
+$('live-grid').addEventListener('change', () => {
+  if (latestFrame) syncLivePreview(latestFrame)
+})
+$('btn-live-flip').addEventListener('click', () => $('btn-flip').click())
+$('btn-live-toast').addEventListener('click', () => $('btn-toast').click())
+$('btn-live-share').addEventListener('click', () => $('btn-share').click())
+
+$('btn-live-send').addEventListener('click', () => {
+  const text = $('live-text-input').value.trim()
+  if (!text || liveActiveModel === GEMINI_LIVE_DUPLEX_1_MODEL) return
+  if (liveDive) {
+    liveDive.send(text, { withNextFrame: true })
+    const imgData = sctx.getImageData(0, 0, W, H)
+    liveDive.stream.push({ width: W, height: H, rgba: imgData.data }, performance.now())
+    appendLiveLog('tag-info', 'TEXT', `已发送配对帧 + 提问: "${text.slice(0, 36)}"`)
+  } else if (liveDc && liveDc.readyState === 'open') {
+    liveDc.send(JSON.stringify({ event_type: 'input', content: [{ type: 'text', text }] }))
+    appendLiveLog('tag-info', 'TEXT', `已通过 DataChannel 发送: "${text.slice(0, 36)}"`)
+  }
+})
+$('live-text-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !$('btn-live-send').disabled) $('btn-live-send').click()
+})
+updateLiveSendUi(false)
+

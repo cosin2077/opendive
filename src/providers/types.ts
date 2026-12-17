@@ -62,7 +62,8 @@ export interface VisionClient {
 }
 
 export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-export const DEFAULT_GEMINI_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview"
+export const DEFAULT_GEMINI_LIVE_MODEL = "gemini-live-1"
+export const DEFAULT_GEMINI_DUPLEX_MODEL = "gemini-live-duplex-1"
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 export const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"

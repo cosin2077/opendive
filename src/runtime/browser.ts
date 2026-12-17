@@ -1,3 +1,4 @@
+import { overlayCoordinateGrid } from "../core/grid-overlay.js"
 import type { DiveStream } from "../core/stream.js"
 import type { Pixels } from "../core/types.js"
 import type { createDive } from "./session.js"
@@ -110,6 +111,75 @@ export async function jpeg(frame: Pixels, quality = 0.8): Promise<Blob> {
   if (!ctx) throw new Error("No 2D context")
   ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.rgba), frame.width, frame.height), 0, 0)
   return canvas.convertToBlob({ type: "image/jpeg", quality })
+}
+
+export interface MaskedVideoTrackOptions {
+  /** Frame rate passed to `canvas.captureStream(fps)` (default 1 for Live Interactions 1 FPS cap). */
+  fps?: number
+  /** Overlay a 0..1000 coordinate ruler grid on every masked frame (default false). */
+  overlayGrid?: boolean
+  /** Initial placeholder canvas width before the first frame arrives (default 640). */
+  initialWidth?: number
+  /** Initial placeholder canvas height before the first frame arrives (default 360). */
+  initialHeight?: number
+}
+
+/**
+ * Bridge an OpenDive `DiveStream` (privacy-masked, diff-gated) into a live browser
+ * `MediaStreamTrack` suitable for `RTCPeerConnection.addTrack()` (e.g. Gemini Live Duplex 1 WebRTC).
+ * Secrets inside the stream's `masks` rectangles are physically zeroed before any pixel hits the WebRTC encoder.
+ */
+export function createMaskedVideoTrack(
+  stream: DiveStream,
+  options: MaskedVideoTrackOptions = {},
+) {
+  const { fps = 1, overlayGrid = false, initialWidth = 640, initialHeight = 360 } = options
+  if (!Number.isFinite(fps) || fps <= 0 || fps > 60) {
+    throw new RangeError("Invalid masked video track fps")
+  }
+  const canvas = document.createElement("canvas")
+  canvas.width = initialWidth
+  canvas.height = initialHeight
+  const ctx = canvas.getContext("2d")
+  if (!ctx) throw new Error("No 2D context for masked video track")
+  ctx.fillStyle = "#000000"
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  const captureStream = canvas.captureStream?.(fps)
+  const track = captureStream?.getVideoTracks()[0]
+  if (!track) throw new Error("canvas.captureStream is unavailable")
+
+  let stopped = false
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    try {
+      track.stop()
+    } catch {}
+    stream.close()
+  }
+
+  const done = (async () => {
+    try {
+      for await (const frame of stream.frames) {
+        if (stopped || track.readyState === "ended") break
+        const pixels = overlayGrid ? overlayCoordinateGrid(frame) : frame
+        if (canvas.width !== pixels.width || canvas.height !== pixels.height) {
+          canvas.width = pixels.width
+          canvas.height = pixels.height
+        }
+        ctx.putImageData(
+          new ImageData(new Uint8ClampedArray(pixels.rgba), pixels.width, pixels.height),
+          0,
+          0,
+        )
+      }
+    } finally {
+      stop()
+    }
+  })()
+
+  return { track, canvas, stop, done }
 }
 
 /** Call from a user gesture with an authorized audio track and the hosted pcm-worklet.js URL. */

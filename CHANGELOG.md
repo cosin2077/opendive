@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (2026-12-17)
+
+### Gemini Live 1 (`gemini-live-1` GA) & Gemini Live Duplex 1 (`gemini-live-duplex-1`)
+- Added zero-dependency **Live Interactions API (`v1beta`)** adapter in `src/providers/gemini-interactions.ts` (exported from `@opendive/stream/gemini`):
+  - `createLiveInteraction()` (`POST /v1beta/interactions` with `store: false` enforced, automatic Duplex `thinking_level: "minimal"` → `"low"` clamp, and ephemeral `auth_token` minting).
+  - `mintInteractionAuthToken()` & `exchangeWebRtcOffer()` (`:webrtc?auth_token=...` SDP signaling helper with secret redaction).
+  - `geminiLiveInteractions()` OpenDive `Provider` plugging straight into `createDive()`:
+    - Built-in **200ms 16 kHz zero-PCM silence keepalive** on `gemini-live-duplex-1` WebSocket sessions (prevents 60s `session_idle_timeout` & inference stall).
+    - Atomic paired image+text turns (`content: [{ type: "image" }, { type: "text" }]`) on `gemini-live-1` (eliminating video-ingest/turn race conditions) alongside 1 FPS continuous `input.video.append` streaming, optional ROI cropping, and optional `0..1000` coordinate grid overlay.
+    - Full tool call (`function_call` → `function_result`), barge-in (`output.interrupted`), 24 kHz PCM audio callback (`onAudioChunk`), and reconnection (`interaction.requires_reconnection`) bridging.
+  - `createRollingCaptions()`: 3-row overlapping full-duplex transcript reducer filtering `interim` deltas per Google's Duplex 1 UX guide.
+- Added `createMaskedVideoTrack()` in `@opendive/stream/browser` to bridge a privacy-masked (and optionally grid-annotated) OpenDive `DiveStream` directly into a browser `MediaStreamTrack` for `RTCPeerConnection.addTrack()`.
+- Added **Tab 4 · Gemini Live 1 / Duplex 1 Real-Time Screen Co-Working** to OpenDive Visual Studio (`pnpm studio`) with server-side ephemeral `auth_token` & WebRTC signaling proxy (`/api/live/session`, `/api/live/webrtc`), masked canvas track, optional mic with echo cancellation, 3-row Rolling Captions, and WebSocket fallback with 24 kHz audio playback.
+- Added runnable CLI example `examples/04-gemini-live-duplex.mjs` (`pnpm example:duplex`), live-verified against both `gemini-live-1` and `gemini-live-duplex-1`.
+- Updated default Live model constants (`DEFAULT_GEMINI_LIVE_MODEL = "gemini-live-1"`, `DEFAULT_GEMINI_DUPLEX_MODEL = "gemini-live-duplex-1"`) and expanded unit test suite to 51 passing tests.
+
 ## 0.3.0 (2026-12-16)
 
 ### MCP Server for Coding Agents (`@opendive/stream/mcp` & `opendive-mcp`)

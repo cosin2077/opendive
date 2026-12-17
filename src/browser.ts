@@ -1,1 +1,7 @@
-export { attachAudioTrack, attachVideo, jpeg } from "./runtime/browser.js"
+export {
+  attachAudioTrack,
+  attachVideo,
+  createMaskedVideoTrack,
+  jpeg,
+  type MaskedVideoTrackOptions,
+} from "./runtime/browser.js"

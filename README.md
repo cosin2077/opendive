@@ -10,7 +10,7 @@ OpenDive sits between your host agent (browser extension, Playwright/MCP server,
 - **Cross-Modal Hybrid Router** (`decideObservation`): Keeps structured DOM pages at **0 screenshots** (`dom-only`), and automatically activates visual streaming or stall recovery (`visual-priority` / `dom+crop` / `dom+full`) only when touching `<canvas>`, maps, charts, or silent pixel flips.
 - **256×144 RGB Chromatic Grid Diff + ROI Crop + Privacy Mask**: Catches isoluminant color flips (e.g. red→green status indicators), filters blinking text carets at zero cost, physically zeroes sensitive regions before encoding, and crops only the changed bounding box.
 - **SafetyGate v2.1**: Blocks obfuscated POSIX/Windows destructive commands (NFKC / invisible chars / homoglyphs), enforces 11-language risky-action confirmation, and exempts safe back-out buttons (`Cancel` / `取消`) inside risky dialogs.
-- **Model-Agnostic + MCP Ready**: Works with **Gemini Vision / Gemini Live**, **OpenAI-compatible VLMs**, and ships a built-in **`opendive-mcp`** server (`@opendive/stream/mcp`) + **ROI `0..1000` Coordinate-Grid Zoom Grounder** (`createVisualGrounder`) for Claude Code, Codex, Antigravity, Cursor & Hermes.
+- **Model-Agnostic + Gemini Live 1 / Duplex 1 + MCP Ready**: Works with **Gemini Vision**, **Gemini Live 1 (`gemini-live-1` GA) & Gemini Live Duplex 1 (`gemini-live-duplex-1` WebRTC/WS full-duplex screen co-working)**, **OpenAI-compatible VLMs**, and ships a built-in **`opendive-mcp`** server (`@opendive/stream/mcp`) + **ROI `0..1000` Coordinate-Grid Zoom Grounder** (`createVisualGrounder`) for Claude Code, Codex, Antigravity, Cursor & Hermes.
 
 ---
 
@@ -43,12 +43,12 @@ Requirements: **Node.js >= 22** (tested on Node 24) and **pnpm**.
 
 ```sh
 pnpm install
-pnpm check       # Type-check + 43 unit tests + runnable CLI examples
+pnpm check       # Type-check + 51 unit tests + runnable CLI examples
 ```
 
 ### 1. Launch the Interactive Visual Studio (Recommended)
 
-See chromatic diff, ROI cropping, blinking-caret filtering, privacy masking, 0-LLM instant routing, SafetyGate v2.1, and optional live Gemini/OpenAI vision in your browser:
+See chromatic diff, ROI cropping, blinking-caret filtering, privacy masking, 0-LLM instant routing, SafetyGate v2.1, real Gemini/OpenAI vision, and **Gemini Live 1 / Duplex 1 real-time screen co-working** in your browser:
 
 ```sh
 pnpm studio      # opens http://127.0.0.1:4173 (alias: pnpm dev)
@@ -57,6 +57,7 @@ pnpm studio      # opens http://127.0.0.1:4173 (alias: pnpm dev)
 - **Tab 1 (No API key)**: Interactive dashboard + drawable canvas (or real browser tab share) showing live RGB diff, green ROI box, bandwidth savings, and privacy mask blacking out credentials.
 - **Tab 2 (No API key)**: Live tester for EN+CJK 0-LLM instant actions, SafetyGate v2.1 guardrails, and `decideObservation` routing sliders.
 - **Tab 3 (Optional `.env`)**: Sends OpenDive's privacy-masked full frame or cropped ROI to real **Gemini** or **OpenAI-compatible** models through a loopback proxy (keys never touch the browser).
+- **Tab 4 (Optional `.env`)**: **Gemini Live 1 & Gemini Live Duplex 1** real-time screen co-working over **WebRTC** (masked 1 FPS canvas track + microphone + live voice playback) or **WebSocket** (200ms silence keepalive + 3-row Rolling Captions), using server-minted ephemeral `auth_token`s.
 
 ### 2. Run Clean CLI Examples
 
@@ -64,6 +65,7 @@ pnpm studio      # opens http://127.0.0.1:4173 (alias: pnpm dev)
 pnpm example:diff     # Chromatic diff, caret rejection, privacy mask & ROI crop (no API key)
 pnpm example:hybrid   # Hybrid router, EN+CJK 0-LLM instant lane & SafetyGate v2.1 (no API key)
 pnpm example:gemini   # End-to-end ROI frame -> real Gemini / OpenAI Vision (uses .env)
+pnpm example:duplex   # Live Interactions API: gemini-live-1 GA + gemini-live-duplex-1 (uses .env)
 ```
 
 See [examples/README.md](examples/README.md) for details on every example.

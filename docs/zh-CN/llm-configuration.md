@@ -50,9 +50,70 @@ console.log(reply.text, reply.latencyMs, reply.usage)
 
 ---
 
-## 3. 模式 B：实时双向视频/语音流（`@opendive/stream/gemini` + `/session`）
+## 3. 模式 B：Gemini Live 1 与 Gemini Live Duplex 1（Live Interactions API · 推荐）
 
-适合接入 **Gemini Live WebSocket**，内置 1 FPS 节流、小变化自动 ROI 裁剪、`contextWindowCompression`（突破 2 分钟上下文限制）与 `sessionResumption`（突破 10 分钟连接轮换）：
+`@opendive/stream/gemini` 内置**零外部依赖**的 Live Interactions API（`v1beta`）适配层，原生同时支持：
+- **`gemini-live-1`（GA 正式版）**：支持 70+ 语种（含中文）、回合制文本/语音/1 FPS 视频、`128K` 上下文、按 Token 计费。
+- **`gemini-live-duplex-1`**：全双工音视频屏幕协作同伴、持续 1 FPS 视觉流、`1M` 上下文、自然随时打断、按分钟 + 思考 Token 计费（仅支持 Live Interactions API）。
+
+### 服务端签发单会话临时 `auth_token`（强制 `store: false`）
+
+```ts
+import { createLiveInteraction, GEMINI_LIVE_DUPLEX_1_MODEL } from '@opendive/stream/gemini'
+
+const session = await createLiveInteraction({
+  apiKey: process.env.GEMINI_API_KEY!,
+  model: GEMINI_LIVE_DUPLEX_1_MODEL, // 或 'gemini-live-1'
+  systemInstruction: '你是 OpenDive 实时屏幕协作助手，请简洁、自然地交流。',
+  thinkingLevel: 'low',
+  speechConfig: [{ voice: 'Puck', language: 'en-US' }],
+  mintAuthToken: true,
+})
+// 仅把 { interactionId, authToken } 下发给浏览器，长效 GEMINI_API_KEY 永不离开服务端
+```
+
+### 浏览器 WebRTC（隐私遮罩画布视频轨直连 Duplex 1）
+
+```ts
+import { createStream } from '@opendive/stream'
+import { attachVideo, createMaskedVideoTrack } from '@opendive/stream/browser'
+
+const stream = createStream({
+  sourceId: 'screen-cowork',
+  maxFps: 1,
+  masks: [{ x: 0.67, y: 0.04, width: 0.30, height: 0.16 }],
+})
+await attachVideo(stream, displayTrack, { sampleFps: 4 })
+const { track: maskedTrack } = createMaskedVideoTrack(stream, { fps: 1, overlayGrid: true })
+pc.addTrack(maskedTrack) // 敏感区域在进入 WebRTC 编码器前已物理归零
+```
+
+### WebSocket（直插 `createDive`，Duplex 1 自动开启 200ms 静音保活）
+
+```ts
+import { createDive } from '@opendive/stream/session'
+import { geminiLiveInteractions, GEMINI_LIVE_1_MODEL } from '@opendive/stream/gemini'
+
+const dive = createDive({
+  sourceId: 'live-screen',
+  maxFps: 1,
+  provider: geminiLiveInteractions({
+    interactionId: session.interactionId,
+    authToken: session.authToken,
+    model: GEMINI_LIVE_1_MODEL, // 使用 Duplex 1 时自动开启 200ms 零 PCM 静音保活
+    overlayGrid: true,
+    onAudioChunk: b64 => play24kPcm(b64),
+  }),
+  onEvent: ev => console.log(ev),
+})
+await dive.start()
+```
+
+---
+
+## 4. 旧版模式 C：`BidiGenerateContent` WebSocket（`geminiLive`）
+
+如果宿主仍在使用 `@google/genai` 旧版 `ai.live.connect()` 接口（注意：`gemini-live-duplex-1` 必须使用上方的 Live Interactions API）：
 
 ```ts
 import { GoogleGenAI, Modality } from '@google/genai'
@@ -92,7 +153,7 @@ await dive.start()
 
 ---
 
-## 4. 接入本地视觉模型（Ollama / vLLM / LM Studio）
+## 5. 接入本地视觉模型（Ollama / vLLM / LM Studio）
 
 ```dotenv
 OPENDIVE_PROVIDER=openai-compatible
