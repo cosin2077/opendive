@@ -215,7 +215,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const [micActive, setMicActive] = useState(false);
 
     // --- Stage & OpenDive Perception State ---
-    const [stageMode, setStageMode] = useState<StageMode>("sketch");
+    const [stageMode, setStageMode] = useState<StageMode>("hotel");
     const [brushColor, setBrushColor] = useState(BASE_COLORS[0]);
     const [brushSize, setBrushSize] = useState(5);
     const [maskEnabled, setMaskEnabled] = useState(false);
@@ -309,7 +309,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const effectiveMaskRef = useRef(false);
     const overlayGridRef = useRef(false);
     const showRoiRef = useRef(false);
-    const stageModeRef = useRef<StageMode>("sketch");
+    const stageModeRef = useRef<StageMode>("hotel");
     const statusHealthyRef = useRef(false);
     const isDarkThemeRef = useRef(false);
     const mediaActiveRef = useRef<StageMode | null>(null);
@@ -2492,9 +2492,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         <div className="grid grid-cols-3 gap-1.5 xl:grid-cols-6">
                             {(
                                 [
-                                    { id: "sketch" as StageMode, icon: PenTool },
                                     { id: "hotel" as StageMode, icon: MapPinned },
                                     { id: "poster" as StageMode, icon: PanelsTopLeft },
+                                    { id: "sketch" as StageMode, icon: PenTool },
                                     { id: "dashboard" as StageMode, icon: LayoutDashboard },
                                     { id: "screen" as StageMode, icon: Monitor },
                                     { id: "camera" as StageMode, icon: Camera },
