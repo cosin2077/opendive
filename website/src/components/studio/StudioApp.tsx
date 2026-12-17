@@ -33,11 +33,14 @@ import {
     Monitor,
     PenTool,
     PhoneOff,
+    Play,
     Radio,
+    RotateCcw,
     Send,
     Settings2,
     Shield,
     Sparkles,
+    Square,
     Terminal,
     Timer,
     Trash2,
@@ -53,6 +56,7 @@ import type { Locale, SearchIndexItem } from "../../lib/docs";
 import { Navbar } from "../Navbar";
 import { WebScene, type WebDriver } from "./WebScene";
 import { sceneTools, type SceneStepTiming } from "./scene-tools";
+import { getDemoScript } from "./demo-scripts";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
     drawCoordinateRuler,
@@ -245,13 +249,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         roiSavePct: "0",
     });
 
-    // --- Stage Layout & Cinema Theater Focus Mode ---
+    // --- Stage Layout, Cinema Theater Focus Mode & Keyless Demo Playback ---
     const [focusMode, setFocusMode] = useState(false);
     const [autoFocus, setAutoFocus] = useState(true);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
     const [dockPromptsOpen, setDockPromptsOpen] = useState(false);
     const dockPromptsRef = useRef<HTMLDivElement | null>(null);
+    const [demoState, setDemoState] = useState<"idle" | "playing" | "done">("idle");
+    const [demoStepInfo, setDemoStepInfo] = useState<{ current: number; total: number; label: string } | null>(null);
+    const demoRunIdRef = useRef(0);
 
     // --- Refs ---
     const webDriver = useRef<WebDriver | null>(null);
@@ -373,6 +380,22 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         }
     }, [speakerMuted]);
 
+    const stopDemoPlayback = useCallback(
+        (exitFocus = false) => {
+            demoRunIdRef.current += 1;
+            webDriver.current?.cancel();
+            setDemoState("idle");
+            setDemoStepInfo(null);
+            setDuplexPhase("idle");
+            if (exitFocus) {
+                setFocusMode(false);
+                setChatDrawerOpen(false);
+                setDockPromptsOpen(false);
+            }
+        },
+        [],
+    );
+
     // Dismiss Settings popover on outside click & Escape; dismiss BYOK modal on Escape (capture phase!)
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
@@ -398,8 +421,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 }
                 if (focusMode) {
                     e.preventDefault();
-                    setFocusMode(false);
-                    setSidebarCollapsed(false);
+                    if (demoState !== "idle") stopDemoPlayback(true);
+                    else {
+                        setFocusMode(false);
+                        setSidebarCollapsed(false);
+                    }
                 }
             }
         };
@@ -425,13 +451,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             window.removeEventListener("keydown", onKeyDown, true);
             document.removeEventListener("pointerdown", onPointerDown);
         };
-    }, [advancedOpen, chatDrawerOpen, dockPromptsOpen, focusMode, keyModalOpen]);
+    }, [advancedOpen, chatDrawerOpen, demoState, dockPromptsOpen, focusMode, keyModalOpen, stopDemoPlayback]);
 
     // Auto-scroll ONLY inside the chat container (NEVER scroll the outer browser page!)
     useEffect(() => {
         const el = chatScrollRef.current;
         if (el) el.scrollTop = el.scrollHeight;
-    }, [messages]);
+    }, [messages, chatDrawerOpen]);
 
     // Load saved BYOK key
     useEffect(() => {
@@ -961,6 +987,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
     useEffect(() => {
         return () => {
+            demoRunIdRef.current += 1;
             stopLiveSession();
             stopExternalMedia();
         };
@@ -1102,6 +1129,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             const isDuplex = targetModel === GEMINI_LIVE_DUPLEX_1_MODEL;
 
             stopLiveSession();
+            stopDemoPlayback(false);
             const mySeq = ++connectSeqRef.current;
             setKeyInvalid(false);
             setConnState("connecting");
@@ -1628,16 +1656,197 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             publishTiming,
             pushLog,
             scheduleSubtitleFade,
+            stopDemoPlayback,
             stopLiveSession,
             transport,
             voice,
         ],
     );
 
+    // --- Keyless Real-DOM Demo Playback (zero API key required!) ---
+    const startDemoPlayback = useCallback(
+        async (requestedMode?: StageMode) => {
+            const targetMode: StageMode =
+                requestedMode ??
+                (stageModeRef.current === "screen" || stageModeRef.current === "camera"
+                    ? "hotel"
+                    : stageModeRef.current);
+
+            stopLiveSession();
+            const runId = ++demoRunIdRef.current;
+            const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+            const alive = () => demoRunIdRef.current === runId;
+
+            stopExternalMedia();
+            highlightsRef.current = [];
+            notesRef.current = [];
+            setAnnotationCount(0);
+            setLiveSubtitle(null);
+            setDockPromptsOpen(false);
+            setChatDrawerOpen(false);
+            setSidebarCollapsed(false);
+
+            const isWebTarget = targetMode === "hotel" || targetMode === "poster";
+            if (isWebTarget) {
+                setMaskEnabled(false);
+                setOverlayGrid(false);
+                setShowRoiBox(false);
+            } else if (targetMode === "sketch") {
+                strokesRef.current = makePresetSketch("rocket");
+                setMaskEnabled(false);
+            } else if (targetMode === "dashboard") {
+                strokesRef.current = [];
+                setStatusHealthy(false);
+                statusHealthyRef.current = false;
+                setMaskRect(DEFAULT_MASK);
+                setMaskEnabled(true);
+            }
+
+            setStageMode(targetMode);
+            stageModeRef.current = targetMode;
+            if (isWebTarget) resetScene((v) => v + 1);
+            setFocusMode(true);
+            setDemoState("playing");
+            setDuplexPhase("thinking");
+
+            const script = getDemoScript(targetMode, isZh);
+            const promptText = isZh ? script.promptZh : script.promptEn;
+            const expCfg = EXPERIENCES[targetMode];
+            setDemoStepInfo({
+                current: 0,
+                total: script.steps.length,
+                label: isZh ? "准备真实网页场景…" : "Preparing live scene…",
+            });
+
+            setMessages((prev) => [
+                ...prev.slice(-10),
+                {
+                    id: `demo_sys_${runId}`,
+                    role: "system",
+                    text: isZh
+                        ? `🎬 免 Key 演示模式（${expCfg.labelZh}）：按实测 Gemini Live 1 轨迹驱动真实网页与 AI 光标。`
+                        : `🎬 Keyless Demo Mode (${expCfg.labelEn}): driving real DOM & AI cursor using recorded Gemini Live 1 traces.`,
+                    time: nowStamp(),
+                },
+                {
+                    id: `demo_u_${runId}`,
+                    role: "user",
+                    text: promptText,
+                    time: nowStamp(),
+                },
+            ]);
+            pushLog("DEMO", "info", `Start keyless demo (${targetMode}, ${script.steps.length} steps)`);
+
+            // Wait for WebScene mount & fresh reset before running driver
+            if (isWebTarget) {
+                await wait(320);
+                const deadline = performance.now() + 2500;
+                while (alive() && !webDriver.current && performance.now() < deadline) {
+                    await wait(60);
+                }
+            } else {
+                await wait(350);
+            }
+            if (!alive()) return;
+
+            setLiveSubtitle({ source: "model", text: isZh ? script.startCaptionZh : script.startCaptionEn });
+
+            const tStart = performance.now();
+            let modelSum = 0;
+            let execSum = 0;
+            const fmt = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+
+            for (let i = 0; i < script.steps.length; i++) {
+                const step = script.steps[i]!;
+                if (!alive()) return;
+
+                if (step.captionZh || step.captionEn) {
+                    setLiveSubtitle({
+                        source: "model",
+                        text: isZh ? (step.captionZh ?? step.captionEn!) : (step.captionEn ?? step.captionZh!),
+                    });
+                }
+
+                const stepLabel = String(step.args.label ?? step.args.text ?? step.name);
+                setDemoStepInfo({ current: i + 1, total: script.steps.length, label: stepLabel });
+                setDuplexPhase("thinking");
+
+                await wait(step.modelWaitMs);
+                if (!alive()) return;
+                modelSum += step.modelWaitMs;
+
+                const tExec0 = performance.now();
+                let summary = stepLabel;
+                if (step.kind === "web") {
+                    const driver = webDriver.current;
+                    if (!driver) break;
+                    const res = await driver.run(step.name, step.args);
+                    if (!alive()) return;
+                    summary = "error" in res ? String(res.error) : String(res.target);
+                    const execMs = Math.round(performance.now() - tExec0);
+                    execSum += execMs;
+                    const timingLabel = isZh
+                        ? `推理 ${fmt(step.modelWaitMs)} · 执行 ${fmt(execMs)}`
+                        : `think ${fmt(step.modelWaitMs)} · ui ${fmt(execMs)}`;
+                    pushLog("DEMO", "tool", `${step.name} · ${summary} (${timingLabel})`);
+                    setMessages((prev) => [
+                        ...prev,
+                        {
+                            id: `demo_t_${runId}_${i}`,
+                            role: "tool",
+                            toolName: step.name,
+                            text: summary,
+                            timingLabel,
+                            time: nowStamp(),
+                        },
+                    ]);
+                } else {
+                    executeStudioTool(step.name, step.args);
+                    const execMs = Math.round(performance.now() - tExec0);
+                    execSum += execMs;
+                }
+            }
+
+            if (!alive()) return;
+            const totalMs = Math.round(performance.now() - tStart);
+            const finalReply = isZh ? script.finalReplyZh : script.finalReplyEn;
+            setDuplexPhase("idle");
+            setDemoState("done");
+            setDemoStepInfo({
+                current: script.steps.length,
+                total: script.steps.length,
+                label: isZh ? `演示完成 · ${fmt(totalMs)}` : `Demo finished · ${fmt(totalMs)}`,
+            });
+            setLiveSubtitle({ source: "model", text: finalReply });
+            scheduleSubtitleFade(7000);
+            setMessages((prev) => [
+                ...prev,
+                {
+                    id: `demo_m_${runId}`,
+                    role: "model",
+                    text: finalReply,
+                    time: nowStamp(),
+                },
+                {
+                    id: `demo_sum_${runId}`,
+                    role: "system",
+                    text: isZh
+                        ? `⏱ 免 Key 演示完成（${script.steps.length} 步真实操作 · 总计 ${fmt(totalMs)} · 模拟推理 ${fmt(modelSum)} + 真实页面执行 ${fmt(execSum)}）。填入 Gemini API Key 即可用任意指令实时操控！`
+                        : `⏱ Keyless demo finished (${script.steps.length} real DOM actions in ${fmt(totalMs)}). Add your Gemini API key to drive it live with any prompt!`,
+                    time: nowStamp(),
+                },
+            ]);
+            pushLog("DEMO", "ok", `Finished ${script.steps.length} steps in ${fmt(totalMs)}`);
+        },
+        [executeStudioTool, isZh, pushLog, scheduleSubtitleFade, stopExternalMedia, stopLiveSession],
+    );
+
     // --- Clean Scene Switcher ---
     const switchStageMode = useCallback(
         (nextMode: StageMode) => {
             if (nextMode === stageMode) return;
+            const wasDemo = demoState !== "idle";
+            if (wasDemo) stopDemoPlayback(false);
             stopExternalMedia();
             highlightsRef.current = [];
             notesRef.current = [];
@@ -1677,9 +1886,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
             if (connState === "connected" || connState === "connecting") {
                 void startLiveSession(apiKey, nextMode, model, transport);
+            } else if (wasDemo && (nextMode === "hotel" || nextMode === "poster" || nextMode === "sketch" || nextMode === "dashboard")) {
+                void startDemoPlayback(nextMode);
             }
         },
-        [apiKey, connState, model, stageMode, startLiveSession, stopExternalMedia, transport],
+        [apiKey, connState, demoState, model, stageMode, startDemoPlayback, startLiveSession, stopDemoPlayback, stopExternalMedia, transport],
     );
 
     const handleSelectModel = (nextModel: string) => {
@@ -2083,15 +2294,17 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         <button
                             type="button"
                             onClick={() => {
-                                setFocusMode((v) => {
-                                    if (v) {
+                                if (focusMode) {
+                                    if (demoState !== "idle") stopDemoPlayback(true);
+                                    else {
+                                        setFocusMode(false);
                                         setChatDrawerOpen(false);
                                         setDockPromptsOpen(false);
-                                    } else {
-                                        setSidebarCollapsed(false);
                                     }
-                                    return !v;
-                                });
+                                } else {
+                                    setSidebarCollapsed(false);
+                                    setFocusMode(true);
+                                }
                             }}
                             title={focusMode ? (isZh ? "退出影院大屏 (Esc)" : "Exit Theater mode (Esc)") : isZh ? "隐藏无关背景，全屏影院级放大演示屏幕" : "Hide background & maximize stage in Theater mode"}
                             className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition ${
@@ -2103,6 +2316,42 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                             <span>{focusMode ? (isZh ? "退出大屏" : "Exit") : isZh ? "影院大屏" : "Theater"}</span>
                         </button>
+
+                        {/* Keyless Demo Mode CTA (available anytime when not connected to live API!) */}
+                        {connState === "idle" && (
+                            demoState === "playing" ? (
+                                <button
+                                    type="button"
+                                    onClick={() => stopDemoPlayback(false)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[11.5px] font-medium text-amber-200 transition hover:bg-amber-500/30"
+                                >
+                                    <Square className="h-3 w-3 fill-current" />
+                                    <span>{isZh ? "停止演示" : "Stop Demo"}</span>
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={() => void startDemoPlayback()}
+                                    title={isZh ? "无需 API Key，立即在影院大屏播放真实 AI 网页操作演示" : "No API key needed — replay a real interactive AI workflow in Theater mode"}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                        focusMode
+                                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                                            : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                    }`}
+                                >
+                                    {demoState === "done" ? <RotateCcw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+                                    <span>
+                                        {demoState === "done"
+                                            ? isZh
+                                                ? "重播演示"
+                                                : "Replay Demo"
+                                            : isZh
+                                              ? "Demo 演示"
+                                              : "Demo Mode"}
+                                    </span>
+                                </button>
+                            )
+                        )}
 
                         <button
                             type="button"
@@ -2636,9 +2885,88 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     )}
                 </div>
 
-                {/* CINEMA BOTTOM COMMAND DOCK (only in Focus Mode — keeps full stage huge while enabling 1-click prompts, typing, mic & live action status!) */}
+                {/* CINEMA BOTTOM COMMAND DOCK (only in Focus Mode — adapts seamlessly between Keyless Demo Playback & Live Gemini Control!) */}
                 {focusMode && (
                     <div className="relative z-30 mx-auto w-full max-w-[1280px] shrink-0">
+                        {demoState !== "idle" && connState === "idle" ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-emerald-400/25 bg-[#121722]/95 px-3 py-2 shadow-2xl shadow-black/60 backdrop-blur-xl">
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200">
+                                        <span className={`h-2 w-2 rounded-full bg-emerald-400 ${demoState === "playing" ? "animate-pulse" : ""}`} />
+                                        {isZh ? "免 Key 演示" : "Keyless Demo"}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-2 text-[12px] text-slate-100">
+                                            <span className="truncate font-medium">
+                                                {demoStepInfo
+                                                    ? `${demoStepInfo.current}/${demoStepInfo.total} · ${demoStepInfo.label}`
+                                                    : isZh
+                                                      ? "正在演示真实网页操作…"
+                                                      : "Replaying real web interaction…"}
+                                            </span>
+                                        </div>
+                                        {demoStepInfo && demoStepInfo.total > 0 && (
+                                            <div className="mt-1 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/10">
+                                                <div
+                                                    className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-indigo-400 transition-all duration-300"
+                                                    style={{ width: `${Math.round((demoStepInfo.current / demoStepInfo.total) * 100)}%` }}
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                    {demoState === "playing" ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => stopDemoPlayback(false)}
+                                            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 text-[11.5px] font-medium text-amber-200 transition hover:bg-amber-500/25"
+                                        >
+                                            <Square className="h-3 w-3 fill-current" />
+                                            <span>{isZh ? "停止演示" : "Stop"}</span>
+                                        </button>
+                                    ) : (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={() => void startDemoPlayback(stageMode)}
+                                                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-[11.5px] font-medium text-white transition hover:bg-white/[0.15]"
+                                            >
+                                                <RotateCcw className="h-3.5 w-3.5" />
+                                                <span>{isZh ? "再看一遍" : "Replay"}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => void startDemoPlayback(stageMode === "hotel" ? "poster" : "hotel")}
+                                                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/20 px-3 text-[11.5px] font-medium text-indigo-100 transition hover:bg-indigo-500/30"
+                                            >
+                                                <Play className="h-3 w-3 fill-current" />
+                                                <span>
+                                                    {stageMode === "hotel"
+                                                        ? isZh
+                                                            ? "看海报编辑器演示"
+                                                            : "Try Poster Demo"
+                                                        : isZh
+                                                          ? "看酒店地图演示"
+                                                          : "Try Hotel Demo"}
+                                                </span>
+                                            </button>
+                                        </>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setKeyDraft(apiKey);
+                                            setKeyModalOpen(true);
+                                        }}
+                                        className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-[11.5px] font-medium text-white transition hover:bg-indigo-500"
+                                    >
+                                        <KeyRound className="h-3.5 w-3.5" />
+                                        <span>{isZh ? "接入 Key 自由操控" : "Connect Key"}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
                         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/12 bg-[#141722]/95 px-2.5 py-2 shadow-2xl shadow-black/50 backdrop-blur-xl">
                             {/* Live status + audio/mic */}
                             <div className="flex items-center gap-1.5">
@@ -2790,6 +3118,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 </button>
                             )}
                         </div>
+                        )}
                     </div>
                 )}
 
@@ -2981,22 +3310,32 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                           : "Key ready! Start the live voice + canvas stream below."}
                                 </p>
                                 {connState === "idle" && (
-                                    <button
-                                        type="button"
-                                        onClick={() => (apiKey ? void startLiveSession() : setKeyModalOpen(true))}
-                                        className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-[13px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
-                                    >
-                                        {apiKey ? <Radio className="h-4 w-4" /> : <KeyRound className="h-4 w-4" />}
-                                        <span>
-                                            {apiKey
-                                                ? isZh
-                                                    ? "开始实时对话"
-                                                    : "Start Live Session"
-                                                : isZh
-                                                  ? "填入 Gemini API Key 并开始"
-                                                  : "Enter Gemini Key & Start"}
-                                        </span>
-                                    </button>
+                                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => void startDemoPlayback(webMode ? stageMode : "hotel")}
+                                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-2 text-[12.5px] font-medium text-emerald-700 transition hover:bg-emerald-500/20 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                        >
+                                            <Play className="h-3.5 w-3.5 fill-current" />
+                                            <span>{isZh ? "免 Key 播放 Demo 演示" : "Play Keyless Demo"}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => (apiKey ? void startLiveSession() : setKeyModalOpen(true))}
+                                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-[12.5px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
+                                        >
+                                            {apiKey ? <Radio className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
+                                            <span>
+                                                {apiKey
+                                                    ? isZh
+                                                        ? "开始实时对话"
+                                                        : "Start Live Session"
+                                                    : isZh
+                                                      ? "填入 Gemini Key"
+                                                      : "Enter Gemini Key"}
+                                            </span>
+                                        </button>
+                                    </div>
                                 )}
                             </div>
                         ) : (

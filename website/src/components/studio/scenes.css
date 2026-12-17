@@ -727,9 +727,17 @@
     left: 16px;
     color: white;
     background: #6443de;
-    padding: 3px 8px;
+    padding: 3px 9px;
     border-radius: 10px;
     font: 600 12px/1.4 Arial;
+    white-space: nowrap;
+}
+.od-ai[data-flip-x="true"] b {
+    left: auto;
+    right: 6px;
+}
+.od-ai[data-flip-y="true"] b {
+    top: -26px;
 }
 
 .od-list,

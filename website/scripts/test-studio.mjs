@@ -171,6 +171,21 @@ try {
     await click("结束对话");
     await click("重置示例");
     await page.locator(".od-title span").filter({ hasText: "Wild Alps" }).waitFor();
+    // Verify Keyless Demo Mode runs full real-DOM hotel & poster flows with ZERO API key
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => localStorage.removeItem("opendive-gemini-api-key"));
+    await page.reload({ waitUntil: "networkidle" });
+    await click("酒店地图");
+    await click("Demo 演示");
+    await page.getByRole("button", { name: "再看一遍", exact: true }).waitFor({ timeout: 25000 });
+    await page.locator(".od-confirmed").filter({ hasText: "映湾酒店" }).filter({ hasText: "尽量安排高层" }).waitFor();
+    await page.getByText("收藏 1").waitFor();
+    await click("看海报编辑器演示");
+    await page.getByRole("button", { name: "再看一遍", exact: true }).waitFor({ timeout: 25000 });
+    await page.locator(".od-exported").waitFor();
+    assert.equal(await page.locator(".od-title span").textContent(), "山野公路");
+    assert.equal(await page.locator(".od-button").evaluate((e) => e.style.background), "rgb(35, 52, 152)");
+    await click("退出大屏");
     await click("画板边画边聊");
     assert.equal(await page.locator(".od-page-root").count(), 0);
     await page.setViewportSize({ width: 390, height: 900 });

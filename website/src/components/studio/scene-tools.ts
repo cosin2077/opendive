@@ -154,6 +154,8 @@ export function createSceneDriver(root: HTMLElement, cursor: HTMLElement, refres
                 const k = t * t * (3 - 2 * t);
                 last = { x: start.x + (end.x - start.x) * k, y: start.y + (end.y - start.y) * k };
                 cursor.style.transform = "translate(" + last.x + "px," + last.y + "px)";
+                cursor.dataset.flipX = last.x > 800 ? "true" : "";
+                cursor.dataset.flipY = last.y > 475 ? "true" : "";
                 if (drag) pointer("pointermove", last);
                 if (t >= 1) break;
                 await pause(16);
