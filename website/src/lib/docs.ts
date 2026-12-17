@@ -9,10 +9,10 @@ export interface DocNavItem {
     slug: string;
     sectionEn: string;
     sectionZh: string;
-    titleEn: string;
-    titleZh: string;
-    descriptionEn: string;
-    descriptionZh: string;
+    titleEn: "Get started",
+    titleZh: "快速接入",
+    descriptionEn: "Detect a change locally, ask about a frame, or connect a coding agent.",
+    descriptionZh: "先在本地检测变化，再尝试让 Agent 看图或操作浏览器。",
     fileEn: string;
     fileZh: string;
 }
@@ -40,10 +40,10 @@ export const DOC_ITEMS: DocNavItem[] = [
         slug: "getting-started",
         sectionEn: "Getting Started",
         sectionZh: "快速开始",
-        titleEn: "Quick Start & Overview",
-        titleZh: "快速上手与总览",
-        descriptionEn: "Install @opendive/stream, launch Visual Studio, and run hybrid visual streams in 30 seconds.",
-        descriptionZh: "30 秒安装 @opendive/stream、体验可视化工作台并启动混合视觉感知流。",
+        titleEn: "Get started",
+        titleZh: "快速接入",
+        descriptionEn: "Detect a change locally, ask about a frame, or connect a coding agent.",
+        descriptionZh: "先在本地检测变化，再尝试让 Agent 看图或操作浏览器。",
         fileEn: "README.md",
         fileZh: "README.zh-CN.md",
     },
@@ -51,10 +51,10 @@ export const DOC_ITEMS: DocNavItem[] = [
         slug: "llm-configuration",
         sectionEn: "Getting Started",
         sectionZh: "快速开始",
-        titleEn: "Gemini Live 1, Duplex 1 & LLM Setup",
-        titleZh: "Gemini Live 1、Duplex 1 与模型配置",
-        descriptionEn: "Configure Live Interactions API (WebRTC & WebSocket), ephemeral auth_tokens, Vision REST, and local Ollama/vLLM.",
-        descriptionZh: "配置 Live Interactions API（WebRTC / WebSocket）、临时 auth_token、视觉 REST 与本地 Ollama/vLLM。",
+        titleEn: "Choose a vision model",
+        titleZh: "选择视觉模型",
+        descriptionEn: "Set up Gemini Live for screen sharing or use an OpenAI-compatible model for individual images.",
+        descriptionZh: "用 Gemini Live 理解连续画面，或用 OpenAI 兼容模型分析单张图片。",
         fileEn: "docs/llm-configuration.md",
         fileZh: "docs/zh-CN/llm-configuration.md",
     },
@@ -62,10 +62,10 @@ export const DOC_ITEMS: DocNavItem[] = [
         slug: "mcp-guide",
         sectionEn: "Coding Agents",
         sectionZh: "编程代理集成",
-        titleEn: "MCP Server & Visual Grounding",
-        titleZh: "MCP 服务与画布级联定位",
-        descriptionEn: "Connect opendive-mcp to Claude Code, Codex, Antigravity, Cursor & Hermes with 0..1000 grid zoom grounding.",
-        descriptionZh: "通过 opendive-mcp 将混合感知与 0..1000 标尺定位挂载至 Claude Code、Codex、Antigravity、Cursor 与 Hermes。",
+        titleEn: "Browser tools via MCP",
+        titleZh: "通过 MCP 接入浏览器工具",
+        descriptionEn: "Connect your coding agent to inspect pages and locate targets on a canvas.",
+        descriptionZh: "让编程 Agent 检查网页、等待画面变化、定位画布中的目标。",
         fileEn: "docs/mcp-guide.md",
         fileZh: "docs/zh-CN/mcp-guide.md",
     },
@@ -73,10 +73,10 @@ export const DOC_ITEMS: DocNavItem[] = [
         slug: "architecture",
         sectionEn: "Core Architecture",
         sectionZh: "核心架构",
-        titleEn: "7-Layer Acyclic Architecture",
-        titleZh: "7 层无环架构设计",
-        descriptionEn: "Tree-shakeable layered modules: chromatic diff, hybrid routing, SafetyGate v2.1, instant lane, and bounded sessions.",
-        descriptionZh: "严格分层无环依赖设计：色度差分、跨模态路由、安全门控 v2.1、0-LLM 瞬时直达与有界会话引擎。",
+        titleEn: "How OpenDive works",
+        titleZh: "OpenDive 的工作原理",
+        descriptionEn: "How the SDK detects changes, selects frames, and handles actions.",
+        descriptionZh: "了解 SDK 如何检测变化、选择画面和处理操作。",
         fileEn: "docs/architecture.md",
         fileZh: "docs/zh-CN/architecture.md",
     },
@@ -84,10 +84,10 @@ export const DOC_ITEMS: DocNavItem[] = [
         slug: "benchmarks",
         sectionEn: "Benchmarks & Evidence",
         sectionZh: "基准评测",
-        titleEn: "Public Web & Offline Benchmarks",
-        titleZh: "真实公开网站与离线基准评测",
-        descriptionEn: "12-site × 4-paradigm (48-trial) public web results, 7-suite Freefall comparison, and 0px Chart.js grounding.",
-        descriptionZh: "12 个真实网站 × 4 范式（48 次试验）量化对比、7 大离线套件对标 Freefall 及 Chart.js 0px 定位实测。",
+        titleEn: "Benchmark results",
+        titleZh: "评测结果",
+        descriptionEn: "Compare four approaches on 12 web tasks and explore the offline tests.",
+        descriptionZh: "查看四种方案在 12 项网页任务中的表现和离线测试结果。",
         fileEn: "docs/benchmarks.md",
         fileZh: "docs/zh-CN/benchmarks.md",
     },
@@ -96,9 +96,9 @@ export const DOC_ITEMS: DocNavItem[] = [
         sectionEn: "Project",
         sectionZh: "项目演进",
         titleEn: "Changelog",
-        titleZh: "版本变更日志",
-        descriptionEn: "Release history including v0.5.0 decoupled sidecar, v0.4.0 Gemini Live 1 / Duplex 1, v0.3.0 MCP + Grounder, and v0.2.1 architecture.",
-        descriptionZh: "版本发布记录，涵盖 v0.5.0 解耦双工侧车、v0.4.0 Gemini Live 1 / Duplex 1、v0.3.0 MCP 定位器与 v0.2.1 架构重构。",
+        titleZh: "版本记录",
+        descriptionEn: "See what changed in each SDK release.",
+        descriptionZh: "查看各版本新增的功能和修复。",
         fileEn: "CHANGELOG.md",
         fileZh: "CHANGELOG.md",
     },
@@ -167,7 +167,8 @@ function rewriteHref(href: string, locale: Locale): string {
     if (!href || href.startsWith("http://") || href.startsWith("https://") || href.startsWith("#")) {
         return href;
     }
-    const clean = href.replace(/^\.\//, "").replace(/^\.\.\//, "");
+    const clean = href.replace(/^\.\//, "").replace(/^(\.\.\/)+/, "");
+    if (clean === "LICENSE") return "https://github.com/cosin2077/opendive/blob/main/LICENSE";
     if (clean === "llms.txt") return "/llms.txt";
     const [filePart, hashPart] = clean.split("#");
     const baseName = (filePart || "").split("/").pop() || "";
@@ -332,8 +333,8 @@ export async function buildSearchIndex(locale: Locale): Promise<SearchIndexItem[
             title: locale === "zh" ? "OpenDive Live Studio（Gemini Live 1 / Duplex 1）" : "OpenDive Live Studio (Gemini Live 1 & Duplex 1)",
             description:
                 locale === "zh"
-                    ? "填入 Gemini API Key，在线体验全双工实时视频流、隐私遮罩、实时画板竞猜与语音+视觉工具调用。"
-                    : "Bring your Gemini API key to experience full-duplex 1 FPS video, privacy masking, live co-drawing & voice+vision tool use.",
+                    ? "使用自己的 Gemini API Key，边画边问或分享屏幕。"
+                    : "Bring your Gemini API key to draw, ask questions, or share your screen.",
             headings: ["WebRTC", "Duplex 1", "Privacy Mask", "Co-Draw", "Tool Calling"],
             excerpt: "gemini-live-duplex-1 gemini-live-1 WebRTC WebSocket Rolling Captions privacy mask BYOK",
         },

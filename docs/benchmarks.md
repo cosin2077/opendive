@@ -2,11 +2,13 @@
 
 **English** | [简体中文](zh-CN/benchmarks.md)
 
-OpenDive v2.1 is evaluated on two complementary benchmarks: **48 live trials across 12 real public websites** (4-way paradigm comparison) and **7 deterministic offline suites** against Freefall v0.2.0's real Python implementation.
+We ran four browser configurations once per task across 12 tasks on 10 public domains. Seven offline suites tested individual capabilities.
+
+**Scope.** The v2.1 label refers to the experiment configuration. It combined visual routing and local shortcuts and predates the 0.5.0 vision sidecar. This small sample cannot isolate the time or cost effect of streaming.
 
 ---
 
-## 1. Real Public Websites — 4-Way Comparison (12 Sites × 4 Paradigms = 48 Trials)
+## 1. Public web tasks (12 tasks × 4 configurations = 48 trials)
 
 - **Model**: `gemini-3.8-flash` (identical across all 4 paradigms)
 - **Browser & Isolation**: Sandboxed Chromium `156.0.8078.149`, strict CDP `Storage.clearDataForOrigin({ storageTypes: 'all' })` on `about:blank` before every trial, and independent DOM/Canvas ground-truth verifiers.
@@ -20,11 +22,11 @@ OpenDive v2.1 is evaluated on two complementary benchmarks: **48 live trials acr
 
 | Scope | Paradigm | Pass Rate | Avg Latency | LLM Req | Total Tokens | Image Traffic | 0-LLM Instant |
 |---|---|---:|---:|---:|---:|---:|---:|
-| **All 12 Sites (48 trials)** | **OpenDive v2.1** | **10/12 (83.3%)** | **33.82 s** | **65** | **598.1 K** | **1,436 KB** | **3/3** |
+| **All 12 Tasks (48 trials)** | **OpenDive v2.1** | **10/12 (83.3%)** | **33.82 s** | **65** | **598.1 K** | **1,436 KB** | **3/3** |
 | | Browser-Use | 10/12 (83.3%) | 37.61 s | 87 | 826.9 K | 0 KB (+9 shots) | 0 |
 | | Freefall v0.2.0 | 8/12 (66.7%) | 40.59 s | 73 | 612.8 K | 2,280 KB | 0 |
 | | Computer-Use | 4/12 (33.3%) | 65.96 s | 58 | 440.0 K | 5,513 KB | 0 |
-| **Solvable 10 Sites (40 trials)** | **OpenDive v2.1** | **10/10 (100%)** | **22.54 s** | **48** | **465.7 K** | **1,128 KB** | **3/3** |
+| **Solvable 10 Tasks (40 trials)** | **OpenDive v2.1** | **10/10 (100%)** | **22.54 s** | **48** | **465.7 K** | **1,128 KB** | **3/3** |
 | | Browser-Use | 10/10 (100%) | 29.54 s | 63 | 621.5 K | 0 KB (+3 shots) | 0 |
 | | Freefall v0.2.0 | 8/10 (80.0%) | 30.68 s | 49 | 402.7 K | 2,181 KB | 0 |
 | | Computer-Use | 4/10 (40.0%) | 62.45 s | 48 | 374.4 K | 5,152 KB | 0 |

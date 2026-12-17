@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { ArrowRight, BookOpen, FileCode2, Github, Radio } from "lucide-react";
 import type { Locale, SearchIndexItem } from "../lib/docs";
 import { BenchmarkExplorer } from "./BenchmarkExplorer";
@@ -16,20 +15,6 @@ interface LandingPageProps {
 export function LandingPage({ locale, currentPath, searchIndex }: LandingPageProps) {
     const isZh = locale === "zh";
 
-    const metrics = isZh
-        ? [
-              { value: "0 依赖", label: "纯 TypeScript SDK · 支持 Tree-shaking" },
-              { value: "~1 ms", label: "中/英/西 0-LLM 瞬时快车道（0 Token）" },
-              { value: "-95.8%", label: "结构化 DOM 站图像流量节省（vs Freefall）" },
-              { value: "0 px", label: "12px Chart.js 画布图例级联定位误差" },
-          ]
-        : [
-              { value: "0 deps", label: "Pure TypeScript SDK · Tree-shakeable" },
-              { value: "~1 ms", label: "EN/ZH/ES 0-LLM instant lane (0 tokens)" },
-              { value: "-95.8%", label: "Image traffic saved on DOM sites vs Freefall" },
-              { value: "0 px", label: "Error on 12px Chart.js canvas legend" },
-          ];
-
     return (
         <div className="min-h-screen bg-[#fcfcfd] text-[#0f1115] dark:bg-[#08090a] dark:text-[#f7f8f8]">
             <Navbar locale={locale} currentPath={currentPath} searchIndex={searchIndex} />
@@ -37,44 +22,34 @@ export function LandingPage({ locale, currentPath, searchIndex }: LandingPagePro
             <main>
                 <HeroStage locale={locale} />
 
-                {/* Linear Metrics Strip */}
-                <section className="border-y border-slate-900/[0.06] bg-white dark:border-white/[0.06] dark:bg-white/[0.015]">
-                    <div className="mx-auto grid max-w-6xl grid-cols-2 divide-x divide-y divide-slate-900/[0.06] dark:divide-white/[0.06] sm:grid-cols-4 sm:divide-y-0">
-                        {metrics.map((m, idx) => (
-                            <motion.div
-                                key={m.label}
-                                initial={{ opacity: 0, y: 10 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ duration: 0.4, delay: idx * 0.05 }}
-                                className="px-5 py-7 text-center"
-                            >
-                                <div className="accent-text-gradient font-mono text-2xl font-semibold tracking-tight sm:text-3xl">
-                                    {m.value}
-                                </div>
-                                <div className="mt-1.5 text-[12.5px] text-slate-600 dark:text-[#8a8f98]">
-                                    {m.label}
-                                </div>
-                            </motion.div>
-                        ))}
-                    </div>
+                <BentoFeatures locale={locale} />
+                <CodeShowcase locale={locale} />
+                <BenchmarkExplorer locale={locale} />
+
+                <section className="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
+                    <h2 className="text-2xl font-semibold tracking-tight">
+                        {isZh ? "哪些画面会发给模型？" : "What does the model see?"}
+                    </h2>
+                    <p className="mt-3 max-w-3xl leading-relaxed text-slate-600 dark:text-slate-300">
+                        {isZh
+                            ? "只检测变化时，画面留在本地。接入 Gemini Live 后，你的应用可以按需发送一帧，也可以持续提供画面。分享前请指定要遮挡的区域，例如账号或客户资料。"
+                            : "Change detection runs locally. With Gemini Live, your app can send one frame or keep sharing updates. Mask sensitive areas such as account details or customer records before sharing."}
+                    </p>
+                    <a className="mt-4 inline-block text-sm font-medium text-indigo-700 dark:text-indigo-300" href={isZh ? "/zh/docs/llm-configuration" : "/docs/llm-configuration"}>
+                        {isZh ? "了解模型与配置 →" : "Explore model options →"}
+                    </a>
                 </section>
 
-                <BentoFeatures locale={locale} />
-                <BenchmarkExplorer locale={locale} />
-                <CodeShowcase locale={locale} />
-
-                {/* Final Linear CTA Banner */}
                 <section className="relative overflow-hidden border-t border-slate-900/[0.06] py-24 dark:border-white/[0.06]">
                     <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_100%,rgba(94,106,210,0.11),transparent_70%)] dark:bg-[radial-gradient(ellipse_60%_50%_at_50%_100%,rgba(94,106,210,0.22),transparent_70%)]" />
                     <div className="relative mx-auto max-w-3xl px-4 text-center sm:px-6">
                         <h2 className="hero-headline-gradient text-3xl font-semibold tracking-[-0.03em] sm:text-5xl">
-                            {isZh ? "立即亲身体验全双工多模态视频流" : "Experience full-duplex agent vision live."}
+                            {isZh ? "画个形状，问问 AI 看到了什么" : "Draw a shape. Ask what’s on the board."}
                         </h2>
                         <p className="mx-auto mt-4 max-w-xl text-[15.5px] leading-relaxed text-slate-600 dark:text-[#8a8f98]">
                             {isZh
-                                ? "在 OpenDive Live Studio 填入你的 Gemini API Key（纯浏览器直连 Google，绝不经第三方中转），立刻体验边画边聊、实时打断、物理遮罩与语音工具调用。"
-                                : "Open Live Studio, drop in your Gemini API key (direct browser-to-Google connection, zero relay servers), and experience live co-drawing, instant barge-in, privacy masking, and tool calling."}
+                                ? "打开 Live Studio，选择 Gemini Live 1 就能打字提问。你分享的画面和问题会发送给 Google，需使用自己的 Gemini API Key，可能产生费用。"
+                                : "Select Gemini Live 1 in Live Studio to ask in text. Shared frames and questions go to Google using your own Gemini API key. Usage charges may apply."}
                         </p>
                         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                             <a
@@ -120,8 +95,8 @@ export function LandingPage({ locale, currentPath, searchIndex }: LandingPagePro
                         <span>·</span>
                         <span>
                             {isZh
-                                ? "混合视觉感知流、0-LLM 快车道与 Gemini Live Duplex 1 · MIT License"
-                                : "Hybrid Visual Perception Stream, 0-LLM Fast Lane & Gemini Live Duplex 1 · MIT License"}
+                                ? "为 AI Agent 提供实时视觉能力 · MIT 许可"
+                                : "Real-time vision for AI agents · MIT License · MIT License"}
                         </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-5">

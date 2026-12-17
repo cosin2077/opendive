@@ -1,6 +1,6 @@
 # OpenDive (@opendive/stream) — LLM & Coding Agent Onboarding
 
-> Zero-dependency hybrid visual perception stream, 0-LLM instant action lane, safety orchestrator, MCP server, and Gemini Live 1 / Duplex 1 adapter for Browser & Coding Agents.
+> Real-time vision for AI agents. Detect changes locally or ask a vision model for descriptions and coordinates. Your host controls capture, permissions, and actions.
 
 - Website: https://opendive.baserun.link/
 - Live Studio (Gemini Live 1 & Duplex 1 BYOK): https://opendive.baserun.link/studio
@@ -14,13 +14,20 @@
 npm install @opendive/stream
 ```
 
+## Choose an integration
+
+- Local change detection on Node.js 22+ or in a browser requires no key. See the [quick start](https://opendive.baserun.link/docs/getting-started).
+- `@opendive/stream/sidecar` exports `createDuplexVisionSidecar({ apiKey })`. Supply authorized RGBA frames to `observe(question, { pixels })` for text or `locate(target, { pixels })` for viewport coordinates. Use `connect()` then `pushFrame(pixels)` to stream. Call `close()` on teardown.
+- Sidecar queries send selected frames to Gemini Live 1 with a separate user key. Mask private regions before sharing. Text works without a microphone. Duplex 1 is for voice and video.
+- MCP exposes five separate browser tools. Install `@opendive/stream` and `playwright-core` locally and provide Chromium.
+
 ## Subpath Exports (Tree-Shakeable, Zero Runtime Dependencies)
 
 - `@opendive/stream` — `createStream`, `cropPixels`, `createFrameDiffer`, `overlayCoordinateGrid`, `mapGridPointToViewport`
 - `@opendive/stream/hybrid` — `decideObservation`, `matchElement` (cross-modal DOM vs Vision router)
 - `@opendive/stream/safety` — `createSafetyGate`, `isRiskyText`, `isSafeBackOut` (SafetyGate v2.1)
 - `@opendive/stream/instant` — `matchInstantAction` (EN+ZH+ES 0-LLM deterministic fast lane)
-- `@opendive/stream/orchestrator` — `createOrchestrator`, `parseActions`, `createSafetyGate`, `matchInstantAction`
+- `@opendive/stream/orchestrator` — `createOrchestrator`, `parseCommandLine`, `createSafetyGate`, `matchInstantAction`
 - `@opendive/stream/gemini` — `createLiveInteraction`, `mintInteractionAuthToken`, `exchangeWebRtcOffer`, `geminiLiveInteractions`, `createRollingCaptions`, `GEMINI_LIVE_1_MODEL`, `GEMINI_LIVE_DUPLEX_1_MODEL`, `geminiLive`, `buildGeminiLiveConfig`
 - `@opendive/stream/llm` — `resolveLlmConfig`, `createVisionClient`, `createVisualGrounder`, `parseDotEnv`
 - `@opendive/stream/browser` — `attachVideo`, `attachAudioTrack`, `createMaskedVideoTrack`, `jpeg`
@@ -33,11 +40,9 @@ npm install @opendive/stream
 {
   "mcpServers": {
     "opendive": {
-      "command": "npx",
-      "args": ["-y", "-p", "@opendive/stream", "opendive-mcp"],
-      "env": {
-        "GEMINI_API_KEY": "your_key_optional_for_canvas_grounding"
-      }
+      "command": "node",
+      "args": ["/path/to/node_modules/@opendive/stream/mcp/stdio.mjs"],
+      "env": { "CHROMIUM": "/path/to/chromium" }
     }
   }
 }
