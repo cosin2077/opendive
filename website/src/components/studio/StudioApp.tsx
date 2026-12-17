@@ -1,20 +1,18 @@
 import { createStream, overlayCoordinateGrid, type Frame, type Rect } from "@opendive/stream";
 import {
     createLiveInteraction,
-    createRollingCaptions,
     exchangeWebRtcOffer,
     GEMINI_LIVE_1_MODEL,
     GEMINI_LIVE_DUPLEX_1_MODEL,
     geminiLiveInteractions,
     type LiveInteractionEvent,
-    type RollingCaptionRow,
 } from "@opendive/stream/gemini";
 import { createDive } from "@opendive/stream/session";
 import { AnimatePresence, motion } from "framer-motion";
 import {
     Activity,
+    AlertCircle,
     Camera,
-    Check,
     CheckCircle2,
     ChevronDown,
     Eraser,
@@ -66,11 +64,12 @@ interface StudioAppProps {
 
 interface ChatMessage {
     id: string;
-    role: "user" | "model" | "tool" | "system";
+    role: "user" | "model" | "tool" | "system" | "error";
     text: string;
     time: string;
     hasAudio?: boolean;
     toolName?: string;
+    isAuthError?: boolean;
 }
 
 interface WireLogItem {
@@ -81,7 +80,7 @@ interface WireLogItem {
     text: string;
 }
 
-const COLORS = ["#818cf8", "#38bdf8", "#34d399", "#f59e0b", "#fb7185", "#f8fafc"];
+const BASE_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#fb7185"];
 const DEFAULT_MASK: Rect = { x: 0.665, y: 0.025, width: 0.31, height: 0.125 };
 const KEY_STORAGE = "opendive-gemini-api-key";
 
@@ -95,17 +94,69 @@ function nowStamp(): string {
     return new Date().toTimeString().slice(0, 8);
 }
 
+function formatFriendlyApiError(raw: string, isZh: boolean): { message: string; isAuthError: boolean } {
+    const lower = raw.toLowerCase();
+    if (
+        lower.includes("api_key_invalid") ||
+        lower.includes("api key not valid") ||
+        lower.includes("(401)") ||
+        lower.includes("(403)")
+    ) {
+        return {
+            isAuthError: true,
+            message: isZh
+                ? "Gemini API Key 无效或未开通 Live API 权限，请检查并重新填写。"
+                : "Your Gemini API key was rejected or lacks Live API access. Please check and re-enter it.",
+        };
+    }
+    if (lower.includes("(429)") || lower.includes("quota") || lower.includes("resource_exhausted")) {
+        return {
+            isAuthError: false,
+            message: isZh
+                ? "当前 API Key 配额已达上限（HTTP 429），请稍后重试或在 Google AI Studio 检查额度。"
+                : "API quota exceeded (HTTP 429). Please wait a moment or check your Google AI Studio quota.",
+        };
+    }
+    if (lower.includes("failed to fetch") || lower.includes("network")) {
+        return {
+            isAuthError: false,
+            message: isZh
+                ? "无法连接 Google API，请检查网络环境后重试。"
+                : "Network error reaching Google API. Please check your connection and try again.",
+        };
+    }
+    return {
+        isAuthError: false,
+        message: isZh
+            ? `连接未成功：${raw.slice(0, 140)}（完整详情见下方协议日志）`
+            : `Connection failed: ${raw.slice(0, 140)} (see wire logs for details)`,
+    };
+}
+
 export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) {
     const isZh = locale === "zh";
 
+    // --- Theme Observer (keeps 6th ink swatch & canvas palette synced with Light/Dark) ---
+    const [isDarkTheme, setIsDarkTheme] = useState(false);
+    useEffect(() => {
+        const update = () => setIsDarkTheme(document.documentElement.classList.contains("dark"));
+        update();
+        const obs = new MutationObserver(update);
+        obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+        return () => obs.disconnect();
+    }, []);
+
+    const paletteColors = [...BASE_COLORS, isDarkTheme ? "#f8fafc" : "#1e293b"];
+
     // --- BYOK Key State ---
     const [apiKey, setApiKey] = useState("");
+    const [keyInvalid, setKeyInvalid] = useState(false);
     const [rememberKey, setRememberKey] = useState(true);
     const [keyModalOpen, setKeyModalOpen] = useState(false);
     const [keyDraft, setKeyDraft] = useState("");
     const [showKeyPlain, setShowKeyPlain] = useState(false);
 
-    // --- Model & Advanced Settings (Default to WebRTC on BOTH models for instant voice + vision full-duplex!) ---
+    // --- Model & Advanced Settings (WebRTC default for instant voice + 2 FPS video) ---
     const [model, setModel] = useState<string>(GEMINI_LIVE_1_MODEL);
     const [transport, setTransport] = useState<"ws" | "webrtc">("webrtc");
     const [voice, setVoice] = useState("Puck");
@@ -115,10 +166,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
     // --- Stage & OpenDive Perception State ---
     const [stageMode, setStageMode] = useState<StageMode>("sketch");
-    const [brushColor, setBrushColor] = useState(COLORS[0]);
+    const [brushColor, setBrushColor] = useState(BASE_COLORS[0]);
     const [brushSize, setBrushSize] = useState(5);
     const [maskEnabled, setMaskEnabled] = useState(false);
     const [maskRect, setMaskRect] = useState<Rect>(DEFAULT_MASK);
+    const [draggingMask, setDraggingMask] = useState(false);
     const [overlayGrid, setOverlayGrid] = useState(false);
     const [showRoiBox, setShowRoiBox] = useState(false);
     const [showSubtitles, setShowSubtitles] = useState(true);
@@ -131,7 +183,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const [duplexPhase, setDuplexPhase] = useState<"idle" | "listening" | "thinking" | "speaking" | "interrupted">("idle");
     const [elapsedSec, setElapsedSec] = useState(0);
     const [messages, setMessages] = useState<ChatMessage[]>([]);
-    const [captions, setCaptions] = useState<RollingCaptionRow[]>([]);
+    const [liveSubtitle, setLiveSubtitle] = useState<{ source: "user" | "model"; text: string } | null>(null);
     const [logs, setLogs] = useState<WireLogItem[]>([]);
     const [showLogs, setShowLogs] = useState(false);
     const [textInput, setTextInput] = useState("");
@@ -152,8 +204,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const audioElRef = useRef<HTMLAudioElement | null>(null);
     const chatScrollRef = useRef<HTMLDivElement | null>(null);
+    const advancedPopoverRef = useRef<HTMLDivElement | null>(null);
     const lastOutboundImgRef = useRef<ImageData | null>(null);
     const webrtcVideoPumpRef = useRef<number | null>(null);
+    const subtitleFadeTimerRef = useRef<number | null>(null);
     const transcriptSourcesRef = useRef<Map<string, "user" | "model">>(new Map());
 
     const strokesRef = useRef<Stroke[]>(makePresetSketch("rocket"));
@@ -163,7 +217,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const mediaStreamRef = useRef<MediaStream | null>(null);
     const toastRef = useRef({ count: 0, until: 0 });
     const maskRectRef = useRef<Rect>(DEFAULT_MASK);
-    const maskEnabledRef = useRef(false);
+    const effectiveMaskRef = useRef(false);
     const overlayGridRef = useRef(false);
     const showRoiRef = useRef(false);
     const stageModeRef = useRef<StageMode>("sketch");
@@ -190,15 +244,29 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const nextAudioAtRef = useRef(0);
     const meterRafRef = useRef<number | null>(null);
     const meterCtxRef = useRef<AudioContext | null>(null);
-    const captionsReducerRef = useRef(createRollingCaptions({ maxRows: 3, silenceSplitMs: 900, maxWordsPerRow: 14 }));
     const activeModelMsgIdRef = useRef<string | null>(null);
     const activeUserMsgIdRef = useRef<string | null>(null);
     const turnUnlockTimerRef = useRef<number | null>(null);
     const logIdRef = useRef(1);
 
+    const needsMediaPrompt =
+        (stageMode === "screen" && mediaActive !== "screen") ||
+        (stageMode === "camera" && mediaActive !== "camera");
+    // Suppress privacy mask over idle Screen/Camera empty states so no blurry artifact appears!
+    const effectiveMaskEnabled = maskEnabled && !needsMediaPrompt;
+
+    // Auto-flip 6th brush ink when user toggles theme while selected
+    useEffect(() => {
+        setBrushColor((prev) => {
+            if (prev === "#f8fafc" && !isDarkTheme) return "#1e293b";
+            if (prev === "#1e293b" && isDarkTheme) return "#f8fafc";
+            return prev;
+        });
+    }, [isDarkTheme]);
+
     // Sync refs
     useEffect(() => { maskRectRef.current = maskRect; }, [maskRect]);
-    useEffect(() => { maskEnabledRef.current = maskEnabled; }, [maskEnabled]);
+    useEffect(() => { effectiveMaskRef.current = effectiveMaskEnabled; }, [effectiveMaskEnabled]);
     useEffect(() => { overlayGridRef.current = overlayGrid; }, [overlayGrid]);
     useEffect(() => { showRoiRef.current = showRoiBox; }, [showRoiBox]);
     useEffect(() => { stageModeRef.current = stageMode; }, [stageMode]);
@@ -207,6 +275,31 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         speakerMutedRef.current = speakerMuted;
         if (audioElRef.current) audioElRef.current.muted = speakerMuted;
     }, [speakerMuted]);
+
+    // Dismiss Settings popover on outside click & Escape; dismiss BYOK modal on Escape
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
+                if (keyModalOpen) setKeyModalOpen(false);
+                if (advancedOpen) setAdvancedOpen(false);
+            }
+        };
+        const onPointerDown = (e: PointerEvent) => {
+            if (
+                advancedOpen &&
+                advancedPopoverRef.current &&
+                !advancedPopoverRef.current.contains(e.target as Node)
+            ) {
+                setAdvancedOpen(false);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        document.addEventListener("pointerdown", onPointerDown);
+        return () => {
+            window.removeEventListener("keydown", onKeyDown);
+            document.removeEventListener("pointerdown", onPointerDown);
+        };
+    }, [advancedOpen, keyModalOpen]);
 
     // Auto-scroll ONLY inside the chat container (NEVER scroll the outer browser page!)
     useEffect(() => {
@@ -229,31 +322,55 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         setLogs((prev) => [{ id: logIdRef.current++, time: nowStamp(), tag, tone, text }, ...prev].slice(0, 50));
     }, []);
 
-    const appendSystemMessage = useCallback((text: string) => {
-        setMessages((prev) => [
-            ...prev,
-            { id: `sys_${Date.now()}_${Math.random()}`, role: "system", text, time: nowStamp() },
-        ]);
+    const scheduleSubtitleFade = useCallback((delayMs = 5200) => {
+        if (subtitleFadeTimerRef.current !== null) window.clearTimeout(subtitleFadeTimerRef.current);
+        subtitleFadeTimerRef.current = window.setTimeout(() => {
+            setLiveSubtitle(null);
+            subtitleFadeTimerRef.current = null;
+        }, delayMs);
     }, []);
 
-    const appendTranscriptDelta = useCallback((source: "user" | "model", delta: string) => {
-        if (!delta) return;
+    const appendSystemMessage = useCallback((text: string) => {
         setMessages((prev) => {
-            const ref = source === "model" ? activeModelMsgIdRef : activeUserMsgIdRef;
-            const currentId = ref.current;
-            if (currentId) {
-                const idx = prev.findIndex((m) => m.id === currentId);
-                if (idx >= 0) {
-                    const copy = [...prev];
-                    copy[idx] = { ...copy[idx], text: copy[idx].text + delta };
-                    return copy;
-                }
-            }
-            const id = `${source}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-            ref.current = id;
-            return [...prev, { id, role: source, text: delta.trimStart(), time: nowStamp() }];
+            const last = prev[prev.length - 1];
+            // Avoid stacking identical consecutive system notices
+            if (last?.role === "system" && last.text === text) return prev;
+            return [...prev, { id: `sys_${Date.now()}_${Math.random()}`, role: "system", text, time: nowStamp() }];
         });
     }, []);
+
+    const appendTranscriptDelta = useCallback(
+        (source: "user" | "model", delta: string) => {
+            if (!delta) return;
+            if (subtitleFadeTimerRef.current !== null) {
+                window.clearTimeout(subtitleFadeTimerRef.current);
+                subtitleFadeTimerRef.current = null;
+            }
+            setLiveSubtitle((prev) => {
+                const combined = prev && prev.source === source ? prev.text + delta : delta.trimStart();
+                // Keep clean single rolling line (last ~88 chars) without duplicating speaker badges
+                const trimmed = combined.length > 96 ? "…" + combined.slice(-94) : combined;
+                return { source, text: trimmed };
+            });
+
+            setMessages((prev) => {
+                const ref = source === "model" ? activeModelMsgIdRef : activeUserMsgIdRef;
+                const currentId = ref.current;
+                if (currentId) {
+                    const idx = prev.findIndex((m) => m.id === currentId);
+                    if (idx >= 0) {
+                        const copy = [...prev];
+                        copy[idx] = { ...copy[idx], text: copy[idx].text + delta };
+                        return copy;
+                    }
+                }
+                const id = `${source}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                ref.current = id;
+                return [...prev, { id, role: source, text: delta.trimStart(), time: nowStamp() }];
+            });
+        },
+        [],
+    );
 
     const markModelAudioReceived = useCallback(() => {
         const id = activeModelMsgIdRef.current;
@@ -274,14 +391,14 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         return () => window.clearInterval(t);
     }, [connState]);
 
-    // Rebuild local OpenDive perceptual stream
+    // Rebuild local OpenDive perceptual stream whenever mask state/position changes
     const rebuildPerceptionStream = useCallback(() => {
         streamRef.current?.close();
         const s = createStream({
             sourceId: "opendive-web-studio",
             maxFps: 10,
             diff: { mode: "grid", minChangedCells: 10 },
-            masks: maskEnabledRef.current ? [maskRectRef.current] : [],
+            masks: effectiveMaskRef.current ? [maskRectRef.current] : [],
         });
         streamRef.current = s;
         void (async () => {
@@ -298,7 +415,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     dispCtx.putImageData(imgData, 0, 0);
                     drawHudOverlays(dispCtx, {
                         locale,
-                        maskEnabled: maskEnabledRef.current,
+                        maskEnabled: effectiveMaskRef.current,
                         maskRect: maskRectRef.current,
                         showRoi: showRoiRef.current,
                         lastChanged: frame.changed,
@@ -317,7 +434,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     useEffect(() => {
         rebuildPerceptionStream();
         return () => streamRef.current?.close();
-    }, [maskEnabled, maskRect, rebuildPerceptionStream]);
+    }, [effectiveMaskEnabled, maskRect, rebuildPerceptionStream]);
 
     // Continuous 120ms source capture -> OpenDive chromatic diff loop
     useEffect(() => {
@@ -370,9 +487,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
     useEffect(() => {
         streamRef.current?.requestKeyframe();
-    }, [overlayGrid, showRoiBox, stageMode, statusHealthy]);
+    }, [overlayGrid, showRoiBox, stageMode, statusHealthy, isDarkTheme]);
 
-    // --- Execute Live AI Tools on Stage ---
+    // --- Execute Live AI Tools on Stage (with smart collision avoidance & deduplication!) ---
     const executeStudioTool = useCallback(
         (name: string, args: Record<string, unknown>): Record<string, unknown> => {
             if (name === "set_status_alert") {
@@ -393,36 +510,52 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             if (name === "highlight_region") {
                 const h: AiHighlight = {
                     id: `hl_${Date.now()}`,
-                    x: Math.max(0, Math.min(950, Number(args.x ?? 100))),
-                    y: Math.max(0, Math.min(950, Number(args.y ?? 100))),
-                    width: Math.max(40, Math.min(1000, Number(args.width ?? 220))),
-                    height: Math.max(40, Math.min(1000, Number(args.height ?? 160))),
+                    x: Math.max(10, Math.min(920, Number(args.x ?? 100))),
+                    y: Math.max(40, Math.min(900, Number(args.y ?? 100))),
+                    width: Math.max(60, Math.min(960, Number(args.width ?? 220))),
+                    height: Math.max(60, Math.min(900, Number(args.height ?? 160))),
                     label: String(args.label || (isZh ? "重点区域" : "Focus")),
                     createdAt: Date.now(),
                 };
-                highlightsRef.current = [...highlightsRef.current.slice(-3), h];
+                // Deduplicate overlapping highlights with same label or close center
+                const filtered = highlightsRef.current.filter(
+                    (existing) =>
+                        existing.label !== h.label &&
+                        (Math.abs(existing.x - h.x) > 80 || Math.abs(existing.y - h.y) > 80),
+                );
+                highlightsRef.current = [...filtered.slice(-2), h];
                 setAnnotationCount(highlightsRef.current.length + notesRef.current.length);
                 streamRef.current?.markActive();
                 const summary = isZh
-                    ? `已在画布框出区域「${h.label}」(${Math.round(h.x)}, ${Math.round(h.y)})`
-                    : `Highlighted "${h.label}" at (${Math.round(h.x)}, ${Math.round(h.y)})`;
+                    ? `已在画布框出「${h.label}」`
+                    : `Highlighted "${h.label}"`;
                 setMessages((prev) => [
                     ...prev,
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
-                pushLog("TOOL", "tool", `${name}("${h.label}")`);
+                pushLog("TOOL", "tool", `${name}("${h.label}" @ ${Math.round(h.x)},${Math.round(h.y)})`);
                 return { ok: true, id: h.id };
             }
             if (name === "add_sticky_note") {
                 const color = args.color === "emerald" || args.color === "amber" ? args.color : "indigo";
-                const n: AiStickyNote = {
-                    id: `note_${Date.now()}`,
-                    x: Math.max(40, Math.min(760, Number(args.x ?? 520))),
-                    y: Math.max(40, Math.min(820, Number(args.y ?? 260))),
-                    text: String(args.text || "Note"),
-                    color,
-                };
-                notesRef.current = [...notesRef.current.slice(-4), n];
+                let nx = Math.max(40, Math.min(730, Number(args.x ?? 620)));
+                let ny = Math.max(90, Math.min(780, Number(args.y ?? 540)));
+
+                // Smart collision avoidance: don't cover Dashboard left status card or active highlight borders
+                const hitsDashboardCard = stageModeRef.current === "dashboard" && nx < 490 && ny < 560;
+                const hitsHighlight = highlightsRef.current.some(
+                    (hl) => nx < hl.x + hl.width + 20 && nx + 245 > hl.x && ny < hl.y + hl.height + 20 && ny + 120 > hl.y,
+                );
+                if (hitsDashboardCard || hitsHighlight) {
+                    const slotIdx = notesRef.current.length % 3;
+                    nx = 560 + slotIdx * 24;
+                    ny = 620 + slotIdx * 70;
+                }
+
+                const text = String(args.text || "Note").trim();
+                const n: AiStickyNote = { id: `note_${Date.now()}`, x: nx, y: ny, text, color };
+                const deduped = notesRef.current.filter((existing) => existing.text !== text);
+                notesRef.current = [...deduped.slice(-2), n];
                 setAnnotationCount(highlightsRef.current.length + notesRef.current.length);
                 streamRef.current?.markActive();
                 const summary = isZh ? `已在画布贴上便签：「${n.text}」` : `Pinned sticky note: "${n.text}"`;
@@ -437,6 +570,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 highlightsRef.current = [];
                 notesRef.current = [];
                 setAnnotationCount(0);
+                setTelemetry((prev) => ({ ...prev, roiSavePct: "0" }));
                 streamRef.current?.markActive();
                 pushLog("TOOL", "tool", "clear_annotations()");
                 return { ok: true };
@@ -500,7 +634,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const startScreenShare = useCallback(async () => {
         stopExternalMedia();
         try {
-            // Keep focus on OpenDive Studio instead of stranding the user on the shared tab (Chrome 109+)
             const displayOpts: Record<string, unknown> = {
                 video: { frameRate: 10 },
                 audio: false,
@@ -511,9 +644,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 .CaptureController;
             if (CaptureCtrl) {
                 const ctrl = new CaptureCtrl();
-                try {
-                    ctrl.setFocusBehavior?.("no-focus-change");
-                } catch {}
+                try { ctrl.setFocusBehavior?.("no-focus-change"); } catch {}
                 displayOpts.controller = ctrl;
             }
             const ms = await navigator.mediaDevices.getDisplayMedia(displayOpts as DisplayMediaStreamOptions);
@@ -552,7 +683,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         }
     }, [isZh, pushLog, stopExternalMedia]);
 
-    // --- Stop Microphone Capture (WS or WebRTC) ---
+    // --- Stop Microphone Capture ---
     const stopWsMic = useCallback(() => {
         wsMicBindingRef.current?.detach();
         wsMicBindingRef.current = null;
@@ -575,7 +706,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 window.clearInterval(webrtcVideoPumpRef.current);
                 webrtcVideoPumpRef.current = null;
             }
-            transcriptSourcesRef.current.clear();
+            if (subtitleFadeTimerRef.current !== null) {
+                window.clearTimeout(subtitleFadeTimerRef.current);
+                subtitleFadeTimerRef.current = null;
+            }
             if (turnUnlockTimerRef.current !== null) {
                 window.clearTimeout(turnUnlockTimerRef.current);
                 turnUnlockTimerRef.current = null;
@@ -584,6 +718,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 cancelAnimationFrame(meterRafRef.current);
                 meterRafRef.current = null;
             }
+            transcriptSourcesRef.current.clear();
             stopWsMic();
             try {
                 if (dcRef.current && dcRef.current.readyState === "open") {
@@ -609,8 +744,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             setConnState("idle");
             setDuplexPhase("idle");
             setSendingTurn(false);
+            setLiveSubtitle(null);
             setMicLevel(0);
             setAiLevel(0);
+            setTelemetry((prev) => ({ ...prev, roiSavePct: "0" }));
             if (reason) {
                 pushLog("SESSION", "info", reason);
                 appendSystemMessage(reason);
@@ -678,14 +815,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         } catch {}
     }, []);
 
-    // --- Toggle Live Microphone inside an active session ---
+    // --- Toggle Live Microphone ---
     const toggleLiveMic = useCallback(async () => {
         if (connState !== "connected") return;
 
-        // WebRTC mode: toggle existing track mute/unmute
         if (pcRef.current) {
             if (!micStreamRef.current) {
-                pushLog("MIC", "warn", isZh ? "当前会话未授权麦克风，请断开后重新授权开启" : "Reconnect to grant mic permission");
+                pushLog("MIC", "warn", isZh ? "当前会话未授权麦克风，请断开后重新授权" : "Reconnect to grant mic permission");
                 return;
             }
             const next = !micActive;
@@ -697,7 +833,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             return;
         }
 
-        // WebSocket mode (`gemini-live-1` / `duplex-1`): attach or detach live 16kHz PCM mic stream!
         if (micActive) {
             stopWsMic();
             pushLog("MIC", "info", isZh ? "已关闭麦克风" : "Microphone off");
@@ -736,7 +871,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             pushLog("MIC", "ok", isZh ? "麦克风已开启，直接对着说话即可！" : "Mic active — speak directly!");
         } catch {
             stopWsMic();
-            pushLog("MIC", "warn", isZh ? "浏览器未授权麦克风（仍可打字提问）" : "Mic denied (you can still type)");
+            pushLog("MIC", "warn", isZh ? "未获得麦克风权限（仍可打字提问）" : "Mic denied (you can still type)");
         }
     }, [connState, isZh, micActive, pushLog, stopWsMic]);
 
@@ -750,7 +885,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 return;
             }
 
-            // Unlock browser WebAudio inside the user click gesture!
             try {
                 if (!audioCtxRef.current) {
                     audioCtxRef.current = new AudioContext({ sampleRate: 24000 });
@@ -765,8 +899,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             const isDuplex = targetModel === GEMINI_LIVE_DUPLEX_1_MODEL;
 
             stopLiveSession();
-            captionsReducerRef.current.clear();
-            setCaptions([]);
+            setKeyInvalid(false);
             setConnState("connecting");
 
             const exp = EXPERIENCES[targetMode];
@@ -809,8 +942,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         const latest = lastOutboundImgRef.current;
                         if (!outCtx || !latest) return;
                         outCtx.putImageData(latest, 0, 0);
-                        // Toggle 1 invisible bottom-right pixel LSB so Chrome's captureStream()
-                        // NEVER stalls on static drawings or static shared webpages!
                         webrtcTick = (webrtcTick + 1) & 1;
                         outCtx.fillStyle = webrtcTick ? "rgba(1,1,1,0.02)" : "rgba(254,254,254,0.02)";
                         outCtx.fillRect(STAGE_W - 2, STAGE_H - 2, 2, 2);
@@ -842,9 +973,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 } else {
                                     activeModelMsgIdRef.current = null;
                                 }
-                                setCaptions(captionsReducerRef.current.handleEvent(msg));
                             } else if (msg.event_type === "output.transcript.delta") {
-                                setCaptions(captionsReducerRef.current.handleEvent(msg));
                                 if (msg.transcription_type !== "interim" && msg.text) {
                                     const src: "user" | "model" =
                                         (msg.transcript_id ? transcriptSourcesRef.current.get(msg.transcript_id) : undefined) ??
@@ -862,7 +991,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 if (msg.transcript_id) transcriptSourcesRef.current.delete(msg.transcript_id);
                                 activeModelMsgIdRef.current = null;
                                 activeUserMsgIdRef.current = null;
-                                setCaptions(captionsReducerRef.current.handleEvent(msg));
+                                scheduleSubtitleFade(5200);
                             } else if (msg.event_type === "output.interrupted") {
                                 activeModelMsgIdRef.current = null;
                                 setDuplexPhase("interrupted");
@@ -885,6 +1014,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 sendingTurnRef.current = false;
                                 setSendingTurn(false);
                                 setDuplexPhase("listening");
+                                scheduleSubtitleFade(5200);
                             } else if (msg.event_type === "error") {
                                 sendingTurnRef.current = false;
                                 setSendingTurn(false);
@@ -895,7 +1025,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         }
                     };
 
-                    // IMPORTANT: Google sends ALL server events on a server-initiated DataChannel via `pc.ondatachannel`!
                     pc.ondatachannel = (ev) => {
                         pushLog("DC", "ok", `server channel "${ev.channel.label}" attached`);
                         ev.channel.onmessage = (m) => {
@@ -905,7 +1034,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
                     pc.onconnectionstatechange = () => {
                         if (pc.connectionState === "connected") {
-                            // Force an immediate fresh frame + steady 2 FPS canvas heartbeat so WebRTC encoder NEVER starves on static scenes!
                             streamRef.current?.requestKeyframe();
                             repaintOutboundForWebRtc();
                             if (webrtcVideoPumpRef.current !== null) window.clearInterval(webrtcVideoPumpRef.current);
@@ -916,11 +1044,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             appendSystemMessage(
                                 isDuplex
                                     ? isZh
-                                        ? "🎙️ 全双工 WebRTC 已连通！麦克风与 1 FPS 实时画面已开启——请直接开口说话（英文最佳），AI 说话时你随时可以插嘴打断。"
-                                        : "🎙️ Full-Duplex WebRTC live! Mic & video are streaming — just speak naturally and cut in anytime."
+                                        ? `🎙️ 全双工 WebRTC 已连通（duplex-1 · ${exp.labelZh}）！请直接开口说话，AI 说话时可随时插嘴打断。`
+                                        : `🎙️ Full-Duplex WebRTC live (duplex-1 · ${exp.labelEn})! Speak naturally and interrupt anytime.`
                                     : isZh
-                                      ? `🎙️ 实时音视频流已连通（${exp.labelZh}）！麦克风已开启，请直接对着画面开口说话——也可以随时在下方打字或点快捷问题。`
-                                      : `🎙️ Live voice & video connected (${exp.labelEn})! Just speak directly — or type below anytime.`,
+                                      ? `🎙️ 实时音视频流已连通（live-1 · ${exp.labelZh}）！直接对着麦克风说话，或随时在下方打字提问。`
+                                      : `🎙️ Live voice & video connected (live-1 · ${exp.labelEn})! Speak directly or type below.`,
                             );
                         } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
                             stopLiveSession(isZh ? `WebRTC 连接已断开 (${pc.connectionState})` : `WebRTC ${pc.connectionState}`);
@@ -933,7 +1061,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         void handleWebRtcWireMessage(m);
                     };
 
-                    // Attach privacy-masked 2 FPS canvas track (repainted continuously so static drawings/dashboards are seen on turn 1!)
                     streamRef.current?.requestKeyframe();
                     repaintOutboundForWebRtc();
                     const outCanvas = outboundCanvasRef.current;
@@ -946,7 +1073,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         }
                     }
 
-                    // Request mic with AEC/NS/AGC for WebRTC
                     if (navigator.mediaDevices?.getUserMedia) {
                         try {
                             const mic = await navigator.mediaDevices.getUserMedia({
@@ -959,7 +1085,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         } catch {
                             pc.addTransceiver("audio", { direction: "recvonly" });
                             setMicActive(false);
-                            pushLog("MIC", "warn", isZh ? "未获得麦克风权限，已降级为仅收听" : "Mic unavailable — receive-only audio");
+                            pushLog("MIC", "warn", isZh ? "未获得麦克风权限，已降级为仅收听" : "Mic unavailable — receive-only");
                         }
                     } else {
                         pc.addTransceiver("audio", { direction: "recvonly" });
@@ -986,11 +1112,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
                     pushLog("SDP", "info", isZh ? "WebRTC Answer 交换成功，等待 ICE 连通…" : "SDP answer set, connecting ICE…");
                 } else {
-                    // WebSocket mode via OpenDive `createDive` + `geminiLiveInteractions`
                     const dive = createDive({
                         sourceId: "opendive-studio-ws",
                         maxFps: 1,
-                        masks: maskEnabledRef.current ? [maskRectRef.current] : [],
+                        masks: effectiveMaskRef.current ? [maskRectRef.current] : [],
                         allowedTools: STUDIO_TOOLS.map((t) => t.name!).filter(Boolean),
                         provider: geminiLiveInteractions({
                             interactionId: session.interactionId,
@@ -999,9 +1124,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             overlayGrid: overlayGridRef.current,
                             onAudioChunk: (b64) => playPcm24kBase64(b64),
                             onRawEvent: (msg) => {
-                                if (msg.event_type?.startsWith("output.transcript.")) {
-                                    setCaptions(captionsReducerRef.current.handleEvent(msg));
-                                } else if (msg.event_type === "usage_update") {
+                                if (msg.event_type === "usage_update") {
                                     pushLog("USAGE", "info", `tokens=${String(msg.total_tokens ?? "?")}`);
                                 } else if (msg.event_type === "error") {
                                     pushLog("ERROR", "err", msg.error?.message || "WS error");
@@ -1029,6 +1152,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 setSendingTurn(false);
                                 setDuplexPhase("listening");
                                 setAiLevel(0);
+                                scheduleSubtitleFade(5200);
                                 if (turnUnlockTimerRef.current !== null) {
                                     window.clearTimeout(turnUnlockTimerRef.current);
                                     turnUnlockTimerRef.current = null;
@@ -1047,11 +1171,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     appendSystemMessage(
                         isDuplex
                             ? isZh
-                                ? "已连通 Duplex 1（WebSocket 模式，自动静音保活中）。点击右侧「🎙️ 开启麦克风」即可直接说话。"
-                                : "Connected to Duplex 1 (WebSocket with silence keepalive). Click the Mic button to speak."
+                                ? `已连通 Duplex 1（WebSocket · ${exp.labelZh}），点右上「开麦说话」即可语音互动。`
+                                : `Connected to Duplex 1 (WebSocket · ${exp.labelEn}). Click Mic to speak.`
                             : isZh
-                              ? `已连通 Gemini Live 1（当前场景：${exp.labelZh}）！直接在下方打字、点快捷提问，或点「🎙️ 说话」即可实时互动（语音 + 文字同步回复）。`
-                              : `Connected to Gemini Live 1 (${exp.labelEn})! Type below, click a quick prompt, or toggle the Mic to talk live.`,
+                              ? `已连通 Gemini Live 1（WebSocket · ${exp.labelZh}）！下方打字或点「开麦说话」均可互动。`
+                              : `Connected to Gemini Live 1 (WebSocket · ${exp.labelEn})! Type below or click Mic.`,
                     );
 
                     const pushFrame = () => {
@@ -1065,9 +1189,20 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     wsFeedTimerRef.current = window.setInterval(pushFrame, 1400);
                 }
             } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                pushLog("FAILED", "err", msg);
-                appendSystemMessage(isZh ? `连接失败：${msg}` : `Connection failed: ${msg}`);
+                const raw = err instanceof Error ? err.message : String(err);
+                pushLog("FAILED", "err", raw);
+                const friendly = formatFriendlyApiError(raw, isZh);
+                if (friendly.isAuthError) setKeyInvalid(true);
+                setMessages((prev) => [
+                    ...prev,
+                    {
+                        id: `err_${Date.now()}`,
+                        role: "error",
+                        text: friendly.message,
+                        time: nowStamp(),
+                        isAuthError: friendly.isAuthError,
+                    },
+                ]);
                 stopLiveSession();
             }
         },
@@ -1078,28 +1213,28 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             attachAudioMeters,
             executeStudioTool,
             isZh,
+            markModelAudioReceived,
             model,
             playPcm24kBase64,
             pushLog,
+            scheduleSubtitleFade,
             stopLiveSession,
             transport,
             voice,
         ],
     );
 
-    // --- Clean Scene Switcher (Guaranteed Complete State Reset!) ---
+    // --- Clean Scene Switcher ---
     const switchStageMode = useCallback(
         (nextMode: StageMode) => {
             if (nextMode === stageMode) return;
-            // 1. Always stop old external camera / screen streams
             stopExternalMedia();
-            // 2. Always clear old AI highlights, sticky notes & stale subtitles
             highlightsRef.current = [];
             notesRef.current = [];
             setAnnotationCount(0);
-            captionsReducerRef.current.clear();
-            setCaptions([]);
-            // 3. Reset mode-specific canvas & sensible privacy mask default
+            setLiveSubtitle(null);
+            setTelemetry((prev) => ({ ...prev, roiSavePct: "0" }));
+
             if (nextMode === "sketch") {
                 strokesRef.current = makePresetSketch("rocket");
                 setMaskEnabled(false);
@@ -1122,7 +1257,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             stageModeRef.current = nextMode;
             streamRef.current?.requestKeyframe();
 
-            // 4. If currently connected, seamlessly reconnect so Gemini gets the new scene's systemInstruction & mask config!
             if (connState === "connected") {
                 void startLiveSession(apiKey, nextMode, model, transport);
             }
@@ -1130,20 +1264,18 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         [apiKey, connState, model, stageMode, startLiveSession, stopExternalMedia, transport],
     );
 
-    // --- Switch Model cleanly (both default to WebRTC for instant voice + 2 FPS video) ---
     const handleSelectModel = (nextModel: string) => {
         if (connState !== "idle") return;
         setModel(nextModel);
         setTransport("webrtc");
     };
 
-    // --- Send Text + Paired Masked Frame (gemini-live-1) ---
+    // --- Send Text + Paired Masked Frame ---
     const sendTextTurn = useCallback(
         (overrideText?: string) => {
             const msg = (overrideText ?? textInput).trim();
             if (!msg || connState !== "connected" || model === GEMINI_LIVE_DUPLEX_1_MODEL || sendingTurnRef.current) return;
 
-            // Show user's typed message immediately in conversation feed
             activeModelMsgIdRef.current = null;
             activeUserMsgIdRef.current = null;
             setMessages((prev) => [
@@ -1168,8 +1300,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         setSendingTurn(false);
                     }, 9000);
                 } else if (dcRef.current && dcRef.current.readyState === "open") {
-                    // Flush latest masked pixels onto outboundCanvas AND attach a compact 480x270 masked JPEG (<20 KB)
-                    // directly inside `input.content` so WebRTC text turns see the exact crisp frame on Turn 1!
                     const outCanvas = outboundCanvasRef.current;
                     const outCtx = outCanvas?.getContext("2d");
                     if (outCtx && lastOutboundImgRef.current) outCtx.putImageData(lastOutboundImgRef.current, 0, 0);
@@ -1205,7 +1335,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         [connState, model, pushLog, textInput],
     );
 
-    // --- Pointer Drawing & Draggable Privacy Mask ---
+    // --- Pointer Drawing & Draggable Privacy Mask (prevents page text selection!) ---
     const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
         const rect = e.currentTarget.getBoundingClientRect();
         return {
@@ -1215,19 +1345,21 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         const pt = getCanvasPoint(e);
         const nx = pt.x / STAGE_W;
         const ny = pt.y / STAGE_H;
 
         if (
-            maskEnabled &&
+            effectiveMaskEnabled &&
             nx >= maskRect.x &&
             nx <= maskRect.x + maskRect.width &&
             ny >= maskRect.y &&
             ny <= maskRect.y + maskRect.height
         ) {
             dragRef.current = { kind: "mask", offsetX: nx - maskRect.x, offsetY: ny - maskRect.y };
+            setDraggingMask(true);
             return;
         }
 
@@ -1253,17 +1385,20 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
     const handlePointerUp = () => {
         dragRef.current = null;
+        setDraggingMask(false);
     };
 
     const saveApiKey = (andStart: boolean) => {
         const cleaned = keyDraft.trim();
+        if (!cleaned) return;
         setApiKey(cleaned);
+        setKeyInvalid(false);
         try {
-            if (rememberKey && cleaned) localStorage.setItem(KEY_STORAGE, cleaned);
+            if (rememberKey) localStorage.setItem(KEY_STORAGE, cleaned);
             else localStorage.removeItem(KEY_STORAGE);
         } catch {}
         setKeyModalOpen(false);
-        if (andStart && cleaned && connState === "idle") {
+        if (andStart && connState === "idle") {
             void startLiveSession(cleaned);
         }
     };
@@ -1271,33 +1406,33 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const isDuplex = model === GEMINI_LIVE_DUPLEX_1_MODEL;
     const exp = EXPERIENCES[stageMode];
     const quickTexts = isZh ? exp.quickTextsZh : exp.quickTextsEn;
-    const needsMediaPrompt = (stageMode === "screen" && mediaActive !== "screen") || (stageMode === "camera" && mediaActive !== "camera");
-
-    // Step indicator states
-    const step1Done = Boolean(apiKey);
-    const step3Done = connState === "connected";
 
     return (
         <div className="min-h-screen bg-[#fcfcfd] text-[#0f1115] dark:bg-[#08090a] dark:text-[#f7f8f8]">
             <Navbar locale={locale} currentPath={currentPath} searchIndex={searchIndex} />
 
-            {/* Top Guided 3-Step Bar + Clean Mode Controls */}
+            {/* Compact Single-Row Linear Studio Control Bar (fits comfortably on 1280×720 & 390px mobile!) */}
             <div className="border-b border-slate-900/[0.08] bg-white/85 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#0c0d10]/85">
-                <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-                    {/* Left: Clear Human-Language Mode Picker */}
+                <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
+                    {/* Left: Human-Language Model Switcher + Settings Popover */}
                     <div className="flex flex-wrap items-center gap-2">
                         <div className="inline-flex rounded-lg border border-slate-900/10 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
                             <button
                                 type="button"
                                 disabled={connState !== "idle"}
+                                title={
+                                    isZh
+                                        ? "支持中/英文语音对话、打字提问与实时画布工具调用（推荐日常体验）"
+                                        : "Voice + text + tool calling in 70+ languages (recommended)"
+                                }
                                 onClick={() => handleSelectModel(GEMINI_LIVE_1_MODEL)}
-                                className={`rounded-md px-3 py-1.5 text-[12px] font-medium transition disabled:opacity-60 ${
+                                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
                                     !isDuplex
                                         ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
-                                        : "text-slate-600 hover:text-slate-950 dark:text-[#8a8f98] dark:hover:text-white"
+                                        : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
                                 }`}
                             >
-                                <span>{isZh ? "语音 + 打字（推荐）" : "Voice + Text (Live 1)"}</span>
+                                <span>{isZh ? "语音 + 打字（推荐）" : "Voice + Text"}</span>
                                 <span className="ml-1.5 hidden font-mono text-[10px] text-emerald-600 dark:text-emerald-400 sm:inline">
                                     live-1
                                 </span>
@@ -1305,11 +1440,16 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             <button
                                 type="button"
                                 disabled={connState !== "idle"}
+                                title={
+                                    isZh
+                                        ? "原生全双工音视频流：直接开口说话、随时插嘴打断（纯语音，英文效果最佳）"
+                                        : "Native full-duplex voice barge-in & continuous vision (voice-only)"
+                                }
                                 onClick={() => handleSelectModel(GEMINI_LIVE_DUPLEX_1_MODEL)}
-                                className={`rounded-md px-3 py-1.5 text-[12px] font-medium transition disabled:opacity-60 ${
+                                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-60 ${
                                     isDuplex
                                         ? "bg-white text-slate-950 shadow-2xs dark:bg-[#1c1e26] dark:text-white"
-                                        : "text-slate-600 hover:text-slate-950 dark:text-[#8a8f98] dark:hover:text-white"
+                                        : "text-slate-600 hover:text-slate-950 dark:text-[#9ea4b0] dark:hover:text-white"
                                 }`}
                             >
                                 <span>{isZh ? "全双工抢话（纯语音）" : "Full-Duplex Barge-In"}</span>
@@ -1319,28 +1459,29 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             </button>
                         </div>
 
-                        {/* Collapsible Advanced Settings (Voice & Transport) */}
-                        <div className="relative">
+                        {/* Settings Popover (anchored right-0 on mobile so it NEVER overflows 390px!) */}
+                        <div ref={advancedPopoverRef} className="relative">
                             <button
                                 type="button"
                                 onClick={() => setAdvancedOpen((v) => !v)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2.5 py-1.5 text-[12px] text-slate-600 transition hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
+                                aria-expanded={advancedOpen}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2.5 py-1 text-[12px] text-slate-600 transition hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
                             >
                                 <Settings2 className="h-3.5 w-3.5" />
                                 <span className="hidden sm:inline">{isZh ? "音色/传输" : "Settings"}</span>
                                 <ChevronDown className="h-3 w-3" />
                             </button>
                             {advancedOpen && (
-                                <div className="absolute left-0 top-10 z-40 w-64 space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 shadow-xl dark:border-white/15 dark:bg-[#12141a]">
+                                <div className="absolute right-0 top-9 z-40 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-slate-900/12 bg-white p-3.5 shadow-xl dark:border-white/15 dark:bg-[#12141a] sm:left-0 sm:right-auto">
                                     <div>
-                                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#8a8f98]">
+                                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
                                             {isZh ? "AI 语音音色" : "Gemini Voice"}
                                         </label>
                                         <select
                                             disabled={connState !== "idle"}
                                             value={voice}
                                             onChange={(e) => setVoice(e.target.value)}
-                                            className="w-full rounded-lg border border-slate-900/10 bg-slate-50 px-2.5 py-1.5 font-mono text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
+                                            className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 font-mono text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
                                         >
                                             {["Puck", "Aoede", "Charon", "Kore", "Fenrir"].map((v) => (
                                                 <option key={v} value={v}>{v}</option>
@@ -1348,34 +1489,38 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                         </select>
                                     </div>
                                     <div>
-                                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#8a8f98]">
-                                            {isZh ? "底层传输通道（已自动匹配最优）" : "Transport (Auto-Matched)"}
+                                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-[#94a3b8]">
+                                            {isZh ? "底层传输通道（默认推荐 WebRTC）" : "Transport (WebRTC Recommended)"}
                                         </label>
                                         <select
                                             disabled={connState !== "idle"}
                                             value={transport}
                                             onChange={(e) => setTransport(e.target.value as "ws" | "webrtc")}
-                                            className="w-full rounded-lg border border-slate-900/10 bg-slate-50 px-2.5 py-1.5 font-mono text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
+                                            className="w-full rounded-lg border border-slate-900/10 bg-slate-50 py-1.5 pl-2.5 pr-8 text-[12px] text-slate-800 dark:border-white/10 dark:bg-[#090a0d] dark:text-white"
                                         >
-                                            <option value="ws">WebSocket (Text + Voice + 1 FPS)</option>
-                                            <option value="webrtc">WebRTC (Native Full-Duplex Audio)</option>
+                                            <option value="webrtc">
+                                                {isZh ? "WebRTC（原生全双工音视频）" : "WebRTC (Native Full-Duplex)"}
+                                            </option>
+                                            <option value="ws">
+                                                {isZh ? "WebSocket（备选兼容通道）" : "WebSocket (Fallback Transport)"}
+                                            </option>
                                         </select>
                                     </div>
-                                    <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#9ea4b0]">
+                                    <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-600 dark:text-[#cbd5e1]">
                                         <input
                                             type="checkbox"
                                             checked={showSubtitles}
                                             onChange={(e) => setShowSubtitles(e.target.checked)}
                                             className="accent-indigo-600"
                                         />
-                                        <span>{isZh ? "画布底部显示 3 行悬浮字幕" : "Show 3-row video captions"}</span>
+                                        <span>{isZh ? "画布底部显示实时自动淡出字幕" : "Show auto-fading video captions"}</span>
                                     </label>
                                 </div>
                             )}
                         </div>
                     </div>
 
-                    {/* Right: Key Pill + Session Timer + Big Clear Start/Stop CTA */}
+                    {/* Right: Key Status Pill + Timer + Start/Disconnect CTA */}
                     <div className="flex flex-wrap items-center gap-2">
                         <button
                             type="button"
@@ -1383,26 +1528,32 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 setKeyDraft(apiKey);
                                 setKeyModalOpen(true);
                             }}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition ${
-                                apiKey
-                                    ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
-                                    : "border-amber-500/40 bg-amber-500/[0.1] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300"
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition ${
+                                keyInvalid
+                                    ? "border-rose-500/45 bg-rose-500/12 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300"
+                                    : apiKey
+                                      ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                                      : "border-amber-500/40 bg-amber-500/[0.1] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300"
                             }`}
                         >
-                            <KeyRound className="h-3.5 w-3.5" />
+                            {keyInvalid ? <AlertCircle className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
                             <span>
-                                {apiKey
+                                {keyInvalid
                                     ? isZh
-                                        ? "① Key 已就绪"
-                                        : "① Key Ready"
-                                    : isZh
-                                      ? "① 填入 Gemini Key"
-                                      : "① Set Gemini Key"}
+                                        ? "Key 无效 · 点击修改"
+                                        : "Invalid Key · Fix"
+                                    : apiKey
+                                      ? isZh
+                                          ? "Key 已就绪"
+                                          : "Key Ready"
+                                      : isZh
+                                        ? "填入 Gemini Key"
+                                        : "Set Gemini Key"}
                             </span>
                         </button>
 
                         {connState === "connected" && (
-                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1.5 font-mono text-[11.5px] text-emerald-700 dark:text-emerald-300">
+                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1 font-mono text-[11.5px] text-emerald-700 dark:text-emerald-300">
                                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
                                 {formatClock(elapsedSec)}
                             </span>
@@ -1412,16 +1563,22 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             <button
                                 type="button"
                                 onClick={() => void startLiveSession()}
-                                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-1.5 text-[12.5px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1 text-[12.5px] font-medium text-white shadow-xs transition hover:bg-indigo-500"
                             >
                                 <Radio className="h-3.5 w-3.5" />
-                                <span>{isZh ? "开始实时对话" : "Start Live Session"}</span>
+                                <span>{isZh ? "开始实时对话" : "Start Live"}</span>
                             </button>
                         ) : (
                             <button
                                 type="button"
-                                onClick={() => stopLiveSession(isZh ? "已结束本次实时对话。" : "Session ended.")}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/12 px-3.5 py-1.5 text-[12.5px] font-medium text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
+                                onClick={() =>
+                                    stopLiveSession(
+                                        isZh
+                                            ? `已结束本次实时对话（${model === GEMINI_LIVE_DUPLEX_1_MODEL ? "duplex-1" : "live-1"} · ${nowStamp()}）。`
+                                            : `Session ended (${model === GEMINI_LIVE_DUPLEX_1_MODEL ? "duplex-1" : "live-1"} · ${nowStamp()}).`,
+                                    )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/12 px-3 py-1 text-[12.5px] font-medium text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
                             >
                                 <PhoneOff className="h-3.5 w-3.5" />
                                 <span>
@@ -1439,45 +1596,12 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 </div>
             </div>
 
-            {/* Crystal-Clear 3-Step Onboarding Strip (visible until connected so user ALWAYS knows what to do next) */}
-            {connState !== "connected" && (
-                <div className="border-b border-slate-900/[0.06] bg-indigo-500/[0.035] dark:border-white/[0.06] dark:bg-[#5e6ad2]/[0.07]">
-                    <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-2 text-[12.5px] sm:px-6">
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                            <span className={`inline-flex items-center gap-1.5 ${step1Done ? "text-emerald-700 dark:text-emerald-400" : "font-medium text-slate-900 dark:text-white"}`}>
-                                <span className={`flex h-4.5 w-4.5 items-center justify-center rounded-full text-[10.5px] font-semibold ${step1Done ? "bg-emerald-500 text-white" : "bg-indigo-600 text-white"}`}>
-                                    {step1Done ? <Check className="h-3 w-3" /> : "1"}
-                                </span>
-                                {isZh ? "填入你的 Gemini API Key（浏览器直连 Google）" : "Paste your Gemini API key (direct browser-to-Google)"}
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-[#cfd3da]">
-                                <span className="flex h-4.5 w-4.5 items-center justify-center rounded-full bg-slate-900/10 text-[10.5px] font-semibold dark:bg-white/15">2</span>
-                                {isZh ? "选一个左侧演示场景（画板 / 隐私遮罩 / 屏幕 / 摄像头）" : "Pick a visual stage below"}
-                            </span>
-                            <span className={`inline-flex items-center gap-1.5 ${step3Done ? "text-emerald-600" : "text-slate-700 dark:text-[#cfd3da]"}`}>
-                                <span className="flex h-4.5 w-4.5 items-center justify-center rounded-full bg-slate-900/10 text-[10.5px] font-semibold dark:bg-white/15">3</span>
-                                {isZh ? "点右上角「开始实时对话」，直接说话或打字，右侧看文字 + 听语音回复" : "Click Start Live Session — speak or type, hear voice & read replies on the right"}
-                            </span>
-                        </div>
-                        {!apiKey && (
-                            <button
-                                type="button"
-                                onClick={() => setKeyModalOpen(true)}
-                                className="font-medium text-indigo-600 hover:underline dark:text-[#a5b4fc]"
-                            >
-                                {isZh ? "立即填入 Key →" : "Enter Key Now →"}
-                            </button>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {/* Main Split Workspace: Left Visual Stage (60%) | Right Live Conversation & Voice Panel (40%) */}
-            <main className="mx-auto grid max-w-[1400px] grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(380px,1fr)]">
+            {/* Main Split Workspace — Fits cleanly above the fold on 1280×720 AND 1440×900! */}
+            <main className="mx-auto grid max-w-[1400px] grid-cols-1 items-start gap-4 px-4 py-3.5 sm:px-6 lg:grid-cols-[minmax(0,1.42fr)_minmax(370px,1fr)]">
                 {/* LEFT COLUMN: Interactive Visual Stage */}
-                <div className="flex flex-col gap-3.5">
-                    {/* 4 Scene Switcher Tabs (each cleanly resets stage state!) */}
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="flex select-none flex-col gap-2.5">
+                    {/* 4 Scene Switcher Tabs */}
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                         {(
                             [
                                 { id: "sketch" as StageMode, icon: PenTool },
@@ -1493,7 +1617,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     key={id}
                                     type="button"
                                     onClick={() => switchStageMode(id)}
-                                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-medium transition ${
+                                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition ${
                                         active
                                             ? "border-indigo-500/35 bg-indigo-500/[0.09] text-indigo-700 shadow-2xs dark:border-[#818cf8]/40 dark:bg-[#5e6ad2]/20 dark:text-white"
                                             : "border-slate-900/10 bg-white text-slate-600 hover:border-slate-900/20 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0] dark:hover:text-white"
@@ -1506,25 +1630,29 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         })}
                     </div>
 
-                    {/* Plain-Language Scene Description + Clean Non-Overlapping Telemetry Strip */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-900/[0.07] bg-white px-3.5 py-2.5 text-[12.5px] text-slate-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-[#a1a7b3]">
-                        <span>{isZh ? exp.shortDescZh : exp.shortDescEn}</span>
+                    {/* Fixed-Height Single-Line Scene Info + Telemetry Strip (ZERO CLS layout jump!) */}
+                    <div className="flex h-9 items-center justify-between gap-2 overflow-hidden rounded-xl border border-slate-900/[0.07] bg-white px-3 text-[12px] text-slate-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-[#a1a7b3]">
+                        <span className="min-w-0 truncate">{isZh ? exp.shortDescZh : exp.shortDescEn}</span>
                         <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
-                            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#9ea4b0]">
+                            <span
+                                title={isZh ? "OpenDive 单帧 RGB 色度差分耗时" : "OpenDive per-frame chromatic diff latency"}
+                                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1]"
+                            >
                                 <Activity className="h-3 w-3 text-emerald-500" />
                                 {telemetry.diffMs}ms
                             </span>
-                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#9ea4b0]">
-                                skip {telemetry.skipPct}%
+                            <span
+                                title={isZh ? "静止与冗余帧跳过比例（节省视觉流量）" : "Redundant frames skipped locally"}
+                                className="hidden rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-white/[0.06] dark:text-[#cbd5e1] sm:inline-block"
+                            >
+                                {isZh ? `跳帧 ${telemetry.skipPct}%` : `skip ${telemetry.skipPct}%`}
                             </span>
                             {Number(telemetry.roiSavePct) > 0 && (
-                                <span className="rounded-md bg-emerald-500/12 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                                <span
+                                    title={isZh ? "局部 ROI 区域裁剪节省的像素比例" : "Pixels saved by ROI crop"}
+                                    className="hidden rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300 md:inline-block"
+                                >
                                     ROI -{telemetry.roiSavePct}%
-                                </span>
-                            )}
-                            {maskEnabled && (
-                                <span className="rounded-md bg-amber-500/12 px-2 py-0.5 text-amber-800 dark:text-amber-300">
-                                    {isZh ? "可拖动黄色遮罩" : "Drag mask"}
                                 </span>
                             )}
                         </div>
@@ -1545,84 +1673,86 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 onPointerMove={handlePointerMove}
                                 onPointerUp={handlePointerUp}
                                 onPointerCancel={handlePointerUp}
-                                className={`block aspect-video w-full touch-none select-none ${
-                                    stageMode === "sketch" ? "cursor-crosshair" : maskEnabled ? "cursor-move" : "cursor-default"
+                                className={`block aspect-video w-full max-h-[430px] touch-none select-none object-contain ${
+                                    draggingMask
+                                        ? "cursor-grabbing"
+                                        : stageMode === "sketch"
+                                          ? "cursor-crosshair"
+                                          : effectiveMaskEnabled
+                                            ? "cursor-grab"
+                                            : "cursor-default"
                                 }`}
                             />
 
-                            {/* Big Centered Action Overlay for Share Screen / Camera when not started */}
+                            {/* Clean Centered Action Overlay for Share Screen / Camera when not active */}
                             {needsMediaPrompt && (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/30 p-6 text-center backdrop-blur-[2px]">
+                                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
                                     <button
                                         type="button"
                                         onClick={stageMode === "screen" ? startScreenShare : startCamera}
-                                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-[14px] font-medium text-white shadow-lg transition hover:bg-indigo-500"
+                                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-[13.5px] font-medium text-white shadow-md transition hover:bg-indigo-500"
                                     >
-                                        {stageMode === "screen" ? <Monitor className="h-4.5 w-4.5" /> : <Camera className="h-4.5 w-4.5" />}
+                                        {stageMode === "screen" ? <Monitor className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
                                         <span>
                                             {stageMode === "screen"
                                                 ? isZh
-                                                    ? "点击选择要共享的窗口 / 标签页"
-                                                    : "Choose Window or Browser Tab to Share"
+                                                    ? "选择要共享的窗口 / 标签页"
+                                                    : "Share Window or Browser Tab"
                                                 : isZh
-                                                  ? "点击授权并开启实时摄像头"
-                                                  : "Enable Live Camera Feed"}
+                                                  ? "授权并开启实时摄像头"
+                                                  : "Enable Live Camera"}
                                         </span>
                                     </button>
-                                    <p className="max-w-sm rounded-lg bg-black/60 px-3 py-1.5 text-[12px] text-slate-200">
+                                    <p className="max-w-sm text-[12px] text-slate-600 dark:text-slate-300">
                                         {stageMode === "screen"
                                             ? isZh
-                                                ? "开启后，你可以直接拖动画面上的黄色遮罩框盖住密码或密钥"
-                                                : "Drag the amber mask box over any sensitive region before pixels leave your browser"
+                                                ? "开启后焦点自动留在 Studio，可把隐私遮罩框拖到敏感区域上"
+                                                : "Focus stays right here in Studio — drag the privacy mask over any secret"
                                             : isZh
-                                              ? "画面仅经由你的浏览器直发 Google，不会上传到任何中转服务器"
-                                              : "Video goes directly from your browser to Google — zero third-party relay"}
+                                              ? "画面仅经由浏览器直连 Google，不会经过任何第三方中转"
+                                              : "Camera video streams directly from your browser to Google"}
                                     </p>
                                 </div>
                             )}
 
-                            {/* Optional 3-Row Rolling Captions over Bottom of Video */}
+                            {/* Auto-Fading Single-Line Live Caption Overlay (never blocks mask permanently!) */}
                             <AnimatePresence>
-                                {showSubtitles && captions.length > 0 && (
+                                {showSubtitles && liveSubtitle && (
                                     <motion.div
-                                        initial={{ opacity: 0, y: 8 }}
+                                        initial={{ opacity: 0, y: 6 }}
                                         animate={{ opacity: 1, y: 0 }}
-                                        exit={{ opacity: 0, y: 8 }}
-                                        className="pointer-events-none absolute inset-x-3 bottom-3 rounded-xl border border-white/12 bg-black/75 px-3.5 py-2 backdrop-blur-md"
+                                        exit={{ opacity: 0, y: 6 }}
+                                        className="pointer-events-none absolute inset-x-3 bottom-2.5 rounded-xl border border-white/12 bg-black/72 px-3 py-1.5 backdrop-blur-md"
                                     >
-                                        <div className="space-y-1">
-                                            {captions.map((row) => (
-                                                <div key={row.id} className="flex items-baseline gap-2 text-[12.5px] leading-snug text-white">
-                                                    <span
-                                                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase ${
-                                                            row.source === "user"
-                                                                ? "bg-sky-500/25 text-sky-300"
-                                                                : "bg-indigo-500/30 text-indigo-200"
-                                                        }`}
-                                                    >
-                                                        {row.source === "user" ? (isZh ? "你" : "YOU") : "GEMINI"}
-                                                    </span>
-                                                    <span className="text-slate-100">{row.text}</span>
-                                                </div>
-                                            ))}
+                                        <div className="flex items-baseline gap-2 text-[12px] leading-snug text-white">
+                                            <span
+                                                className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase ${
+                                                    liveSubtitle.source === "user"
+                                                        ? "bg-sky-500/25 text-sky-300"
+                                                        : "bg-indigo-500/35 text-indigo-200"
+                                                }`}
+                                            >
+                                                {liveSubtitle.source === "user" ? (isZh ? "你" : "YOU") : "GEMINI"}
+                                            </span>
+                                            <span className="line-clamp-2 text-slate-100">{liveSubtitle.text}</span>
                                         </div>
                                     </motion.div>
                                 )}
                             </AnimatePresence>
                         </div>
 
-                        {/* Contextual Stage Toolbar */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/[0.08] bg-slate-50/80 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                        {/* Crisp Single-Row Stage Toolbar (fits on 1 row at 1280px!) */}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-900/[0.08] bg-slate-50/80 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.02]">
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {stageMode === "sketch" && (
                                     <>
                                         <div className="flex items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2 py-1 dark:border-white/10 dark:bg-[#12141a]">
-                                            {COLORS.map((c) => (
+                                            {paletteColors.map((c) => (
                                                 <button
                                                     key={c}
                                                     type="button"
                                                     onClick={() => setBrushColor(c)}
-                                                    className={`h-4 w-4 rounded-full transition ${
+                                                    className={`h-4 w-4 rounded-full ring-1 ring-slate-900/20 transition dark:ring-white/25 ${
                                                         brushColor === c ? "scale-115 ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-[#12141a]" : ""
                                                     }`}
                                                     style={{ backgroundColor: c }}
@@ -1635,7 +1765,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 max={12}
                                                 value={brushSize}
                                                 onChange={(e) => setBrushSize(Number(e.target.value))}
-                                                className="ml-1.5 w-12 accent-indigo-500"
+                                                className="ml-1 w-11 accent-indigo-500"
+                                                aria-label="Brush size"
                                             />
                                         </div>
                                         <button
@@ -1644,7 +1775,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 strokesRef.current = strokesRef.current.slice(0, -1);
                                                 streamRef.current?.markActive();
                                             }}
-                                            className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11.5px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#9ea4b0] dark:hover:text-white"
+                                            className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
                                         >
                                             <Undo2 className="h-3 w-3" /> {isZh ? "撤销" : "Undo"}
                                         </button>
@@ -1654,7 +1785,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 strokesRef.current = [];
                                                 streamRef.current?.markActive();
                                             }}
-                                            className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11.5px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#9ea4b0] dark:hover:text-white"
+                                            className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
                                         >
                                             <Eraser className="h-3 w-3" /> {isZh ? "清空" : "Clear"}
                                         </button>
@@ -1662,7 +1793,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             [
                                                 { k: "rocket" as const, zh: "火箭", en: "Rocket" },
                                                 { k: "diagram" as const, zh: "架构图", en: "Diagram" },
-                                                { k: "wireframe" as const, zh: "界面草图", en: "UI" },
+                                                { k: "wireframe" as const, zh: "界面", en: "UI" },
                                             ] as const
                                         ).map((p) => (
                                             <button
@@ -1672,7 +1803,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                     strokesRef.current = makePresetSketch(p.k);
                                                     streamRef.current?.markActive();
                                                 }}
-                                                className="rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#9ea4b0] dark:hover:text-white"
+                                                className="rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white"
                                             >
                                                 {isZh ? p.zh : p.en}
                                             </button>
@@ -1688,10 +1819,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 setStatusHealthy((v) => !v);
                                                 streamRef.current?.markActive();
                                             }}
-                                            className="inline-flex items-center gap-1.5 rounded-md border border-slate-900/10 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-700 hover:border-indigo-500/35 dark:border-white/10 dark:bg-white/[0.05] dark:text-white"
+                                            className="inline-flex items-center gap-1.5 rounded-md border border-slate-900/10 bg-white px-2.5 py-1 text-[11.5px] font-medium text-slate-700 hover:border-indigo-500/35 dark:border-white/10 dark:bg-white/[0.05] dark:text-white"
                                         >
                                             <Zap className="h-3.5 w-3.5 text-amber-500" />
-                                            {isZh ? "手动切换红/绿灯" : "Flip Red/Green"}
+                                            {isZh ? "手动切换红/绿灯" : "Flip Status"}
                                         </button>
                                         <button
                                             type="button"
@@ -1699,7 +1830,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 toastRef.current = { count: toastRef.current.count + 1, until: performance.now() + 3200 };
                                                 streamRef.current?.markActive();
                                             }}
-                                            className="rounded-md border border-slate-900/10 bg-white px-2.5 py-1 text-[12px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cfd3da]"
+                                            className="rounded-md border border-slate-900/10 bg-white px-2.5 py-1 text-[11.5px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1]"
                                         >
                                             {isZh ? "弹出通知" : "Toast"}
                                         </button>
@@ -1710,7 +1841,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     <button
                                         type="button"
                                         onClick={stopExternalMedia}
-                                        className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[12px] text-rose-700 dark:text-rose-300"
+                                        className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11.5px] text-rose-700 dark:text-rose-300"
                                     >
                                         <Monitor className="h-3.5 w-3.5" />
                                         {isZh ? "停止共享" : "Stop Sharing"}
@@ -1721,7 +1852,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     <button
                                         type="button"
                                         onClick={stopExternalMedia}
-                                        className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[12px] text-rose-700 dark:text-rose-300"
+                                        className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11.5px] text-rose-700 dark:text-rose-300"
                                     >
                                         <Camera className="h-3.5 w-3.5" />
                                         {isZh ? "关闭摄像头" : "Stop Camera"}
@@ -1732,35 +1863,37 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     <button
                                         type="button"
                                         onClick={() => executeStudioTool("clear_annotations", {})}
-                                        className="inline-flex items-center gap-1 rounded-md border border-indigo-500/25 bg-indigo-500/10 px-2 py-1 text-[11.5px] text-indigo-700 dark:text-[#c7d2fe]"
+                                        className="inline-flex items-center gap-1 rounded-md border border-indigo-500/25 bg-indigo-500/10 px-2 py-1 text-[11px] text-indigo-700 dark:text-[#c7d2fe]"
                                     >
                                         <Trash2 className="h-3 w-3" />
-                                        {isZh ? `清除 AI 标注 (${annotationCount})` : `Clear AI (${annotationCount})`}
+                                        {isZh ? `清除标注 (${annotationCount})` : `Clear AI (${annotationCount})`}
                                     </button>
                                 )}
                             </div>
 
                             {/* Right: Privacy Mask / Grid / ROI Toggles */}
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex items-center gap-1">
                                 <button
                                     type="button"
                                     onClick={() => setMaskEnabled((v) => !v)}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                    title={isZh ? "编码前物理涂黑敏感区域" : "Physically black out sensitive region before encoding"}
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
                                         maskEnabled
                                             ? "border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300"
-                                            : "border-slate-900/10 bg-white text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#8a8f98]"
+                                            : "border-slate-900/10 bg-white text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0]"
                                     }`}
                                 >
                                     <Shield className="h-3 w-3" />
-                                    {isZh ? "隐私遮罩" : "Mask"}
+                                    {isZh ? "遮罩" : "Mask"}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setOverlayGrid((v) => !v)}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                    title={isZh ? "叠加 0..1000 辅助定位标尺" : "Overlay 0..1000 coordinate ruler"}
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
                                         overlayGrid
                                             ? "border-indigo-500/35 bg-indigo-500/12 text-indigo-700 dark:text-[#c7d2fe]"
-                                            : "border-slate-900/10 bg-white text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#8a8f98]"
+                                            : "border-slate-900/10 bg-white text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0]"
                                     }`}
                                 >
                                     <Grid3X3 className="h-3 w-3" />
@@ -1769,27 +1902,28 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 <button
                                     type="button"
                                     onClick={() => setShowRoiBox((v) => !v)}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                    title={isZh ? "显示 OpenDive 变化检测局部框" : "Show OpenDive ROI diff box"}
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
                                         showRoiBox
                                             ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                                            : "border-slate-900/10 bg-white text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#8a8f98]"
+                                            : "border-slate-900/10 bg-white text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-[#9ea4b0]"
                                     }`}
                                 >
-                                    ROI
+                                    {isZh ? "局部框" : "ROI"}
                                 </button>
                             </div>
                         </div>
                     </div>
 
-                    {/* Step-by-Step Mini Guide for Current Scene */}
-                    <div className="rounded-xl border border-slate-900/[0.07] bg-white px-4 py-3 dark:border-white/[0.07] dark:bg-white/[0.02]">
-                        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-900 dark:text-white">
+                    {/* Compact 3-Step Tip Strip (aligned cleanly with bottom of right panel!) */}
+                    <div className="rounded-xl border border-slate-900/[0.07] bg-white px-3.5 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-900 dark:text-white">
                             <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-                            <span>{isZh ? `当前场景「${exp.labelZh}」推荐玩法` : `Try in ${exp.labelEn}`}</span>
+                            <span>{isZh ? `「${exp.labelZh}」推荐玩法` : `Try in ${exp.labelEn}`}</span>
                         </div>
-                        <div className="mt-2 grid grid-cols-1 gap-2 text-[12px] text-slate-600 dark:text-[#9ea4b0] sm:grid-cols-3">
+                        <div className="mt-1.5 grid grid-cols-1 gap-1.5 text-[11.5px] text-slate-600 dark:text-[#cbd5e1] sm:grid-cols-3">
                             {getLocalizedSteps(stageMode, locale).map((tip, idx) => (
-                                <div key={tip} className="flex items-start gap-2 rounded-lg bg-slate-50/80 p-2 dark:bg-white/[0.025]">
+                                <div key={tip} className="flex items-start gap-1.5 rounded-lg bg-slate-50/90 px-2 py-1.5 dark:bg-white/[0.03]">
                                     <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 font-mono text-[10px] font-semibold text-indigo-700 dark:text-[#a5b4fc]">
                                         {idx + 1}
                                     </span>
@@ -1801,11 +1935,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 </div>
 
                 {/* RIGHT COLUMN: Persistent Live Conversation, Voice Status & Input Panel */}
-                <div className="linear-card flex h-[640px] flex-col overflow-hidden rounded-2xl lg:h-[680px]">
-                    {/* Panel Header: Unmistakable Live Status + Mic & Speaker Controls */}
-                    <div className="border-b border-slate-900/[0.08] bg-slate-50/80 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                <div className="linear-card flex h-[560px] flex-col overflow-hidden rounded-2xl lg:h-[622px]">
+                    {/* Panel Header: Dynamic Live Status + Speaker & Mic Controls */}
+                    <div className="border-b border-slate-900/[0.08] bg-slate-50/80 px-4 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
                         <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
                                 <span
                                     className={`h-2.5 w-2.5 shrink-0 rounded-full ${
                                         duplexPhase === "interrupted"
@@ -1816,49 +1950,50 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 ? "animate-pulse bg-sky-500"
                                                 : connState === "connected"
                                                   ? "bg-emerald-500"
-                                                  : "bg-slate-300 dark:bg-white/20"
+                                                  : "bg-slate-300 dark:bg-white/25"
                                     }`}
                                 />
-                                <div>
-                                    <div className="text-[13px] font-semibold text-slate-950 dark:text-white">
-                                        {connState === "idle"
+                                <div className="truncate text-[13px] font-semibold text-slate-950 dark:text-white">
+                                    {connState === "idle"
+                                        ? isZh
+                                            ? "实时语音与对话区"
+                                            : "Live Voice & Chat"
+                                        : connState === "connecting"
+                                          ? isZh
+                                              ? "正在连接 Gemini Live…"
+                                              : "Connecting to Gemini Live…"
+                                          : duplexPhase === "interrupted"
                                             ? isZh
-                                                ? "实时对话与语音回应区"
-                                                : "Live Conversation & Voice"
-                                            : connState === "connecting"
+                                                ? "⚡ 已打断 AI，正在听你说"
+                                                : "⚡ Interrupted — Listening"
+                                            : duplexPhase === "speaking"
                                               ? isZh
-                                                  ? "正在连接 Gemini Live…"
-                                                  : "Connecting to Gemini Live…"
-                                              : duplexPhase === "interrupted"
+                                                  ? "🔊 Gemini 正在语音回复…"
+                                                  : "🔊 Gemini Speaking…"
+                                              : duplexPhase === "thinking"
                                                 ? isZh
-                                                    ? "⚡ 已打断 AI，正在听你说"
-                                                    : "⚡ Interrupted — Listening"
-                                                : duplexPhase === "speaking"
+                                                    ? "正在看画面并思考…"
+                                                    : "Looking at canvas & thinking…"
+                                                : isDuplex
                                                   ? isZh
-                                                      ? "🔊 Gemini 正在语音回复…"
-                                                      : "🔊 Gemini Speaking…"
-                                                  : duplexPhase === "thinking"
+                                                      ? "全双工就绪 · 直接对着麦克风说话"
+                                                      : "Full-Duplex Ready — Speak Now"
+                                                  : micActive
                                                     ? isZh
-                                                        ? "正在看左侧画面并思考…"
-                                                        : "Looking at stage & thinking…"
-                                                    : isDuplex
-                                                      ? isZh
-                                                          ? "全双工就绪 · 直接对着麦克风说话"
-                                                          : "Full-Duplex Ready — Speak Now"
-                                                      : isZh
-                                                        ? "已连通 · 可直接打字或点「开麦说话」"
-                                                        : "Connected — Type or Click Mic"}
-                                    </div>
+                                                        ? "已连通 · 正在收音（也可打字）"
+                                                        : "Live · Mic On (or Type Below)"
+                                                    : isZh
+                                                      ? "已连通 · 可打字或点「开麦说话」"
+                                                      : "Live · Type or Click Mic"}
                                 </div>
                             </div>
 
-                            {/* Speaker & Mic Controls */}
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex shrink-0 items-center gap-1.5">
                                 <button
                                     type="button"
                                     onClick={() => setSpeakerMuted((v) => !v)}
                                     title={speakerMuted ? (isZh ? "取消静音" : "Unmute speaker") : isZh ? "静音 AI 语音" : "Mute speaker"}
-                                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition ${
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                                         speakerMuted
                                             ? "border-slate-900/10 bg-white text-slate-400 dark:border-white/10 dark:bg-white/[0.03]"
                                             : "border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-[#c7d2fe]"
@@ -1872,10 +2007,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     type="button"
                                     disabled={connState !== "connected"}
                                     onClick={() => void toggleLiveMic()}
-                                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition disabled:opacity-45 ${
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
                                         micActive
                                             ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                            : "border-slate-900/10 bg-white text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cfd3da]"
+                                            : "border-slate-900/10 bg-white text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1]"
                                     }`}
                                 >
                                     {micActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
@@ -1887,14 +2022,14 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         {/* Live Voice-First Banner + Compact Audio Level Bars */}
                         {connState === "connected" && (
                             <>
-                                <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11.5px] font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
+                                <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-2.5 py-1 text-[11.5px] font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
                                     <Mic className="h-3.5 w-3.5 shrink-0" />
-                                    <span>
+                                    <span className="truncate">
                                         {micActive
                                             ? isDuplex
                                                 ? isZh
                                                     ? "直接对着麦克风说话（AI 说话时随时可插嘴打断）"
-                                                    : "Just speak into your mic — interrupt Gemini anytime"
+                                                    : "Speak into your mic — interrupt Gemini anytime"
                                                 : isZh
                                                   ? "麦克风收音中：直接开口对话，也可随时在下方打字"
                                                   : "Mic live: speak naturally anytime, or type below"
@@ -1903,42 +2038,42 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                               : "Mic muted: click Mic above to talk, or type below"}
                                     </span>
                                 </div>
-                                <div className="mt-2 grid grid-cols-2 gap-2">
-                                <div className="flex items-center gap-2 rounded-lg border border-slate-900/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.06] dark:bg-[#0d0e12]">
-                                    <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400">YOU</span>
-                                    <div className="flex h-3 flex-1 items-end gap-0.5">
-                                        {Array.from({ length: 12 }).map((_, i) => (
-                                            <div
-                                                key={i}
-                                                className={`flex-1 rounded-xs transition-all duration-75 ${
-                                                    micActive && micLevel * 12 > i ? "bg-sky-500" : "bg-slate-200 dark:bg-white/10"
-                                                }`}
-                                                style={{ height: micActive && micLevel * 12 > i ? `${40 + ((i * 11) % 60)}%` : "25%" }}
-                                            />
-                                        ))}
+                                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                                    <div className="flex items-center gap-2 rounded-lg border border-slate-900/[0.06] bg-white px-2 py-1 dark:border-white/[0.06] dark:bg-[#0d0e12]">
+                                        <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400">YOU</span>
+                                        <div className="flex h-2.5 flex-1 items-end gap-0.5">
+                                            {Array.from({ length: 12 }).map((_, i) => (
+                                                <div
+                                                    key={i}
+                                                    className={`flex-1 rounded-xs transition-all duration-75 ${
+                                                        micActive && micLevel * 12 > i ? "bg-sky-500" : "bg-slate-200 dark:bg-white/10"
+                                                    }`}
+                                                    style={{ height: micActive && micLevel * 12 > i ? `${40 + ((i * 11) % 60)}%` : "25%" }}
+                                                />
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-2 rounded-lg border border-slate-900/[0.06] bg-white px-2 py-1 dark:border-white/[0.06] dark:bg-[#0d0e12]">
+                                        <span className="font-mono text-[10px] text-indigo-600 dark:text-[#a5b4fc]">AI</span>
+                                        <div className="flex h-2.5 flex-1 items-end gap-0.5">
+                                            {Array.from({ length: 12 }).map((_, i) => (
+                                                <div
+                                                    key={i}
+                                                    className={`flex-1 rounded-xs transition-all duration-75 ${
+                                                        aiLevel * 12 > i ? "bg-indigo-500" : "bg-slate-200 dark:bg-white/10"
+                                                    }`}
+                                                    style={{ height: aiLevel * 12 > i ? `${40 + ((i * 13) % 60)}%` : "25%" }}
+                                                />
+                                            ))}
+                                        </div>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2 rounded-lg border border-slate-900/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.06] dark:bg-[#0d0e12]">
-                                    <span className="font-mono text-[10px] text-indigo-600 dark:text-[#a5b4fc]">AI</span>
-                                    <div className="flex h-3 flex-1 items-end gap-0.5">
-                                        {Array.from({ length: 12 }).map((_, i) => (
-                                            <div
-                                                key={i}
-                                                className={`flex-1 rounded-xs transition-all duration-75 ${
-                                                    aiLevel * 12 > i ? "bg-indigo-500" : "bg-slate-200 dark:bg-white/10"
-                                                }`}
-                                                style={{ height: aiLevel * 12 > i ? `${40 + ((i * 13) % 60)}%` : "25%" }}
-                                            />
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
                             </>
                         )}
                     </div>
 
-                    {/* Middle Scrollable Persistent Conversation Feed (internal scroll only — never scrolls outer page!) */}
-                    <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-4 py-4">
+                    {/* Middle Scrollable Persistent Conversation Feed (internal scroll only — ZERO page scroll!) */}
+                    <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-4 py-3.5">
                         {messages.length === 0 ? (
                             <div className="flex h-full flex-col items-center justify-center text-center">
                                 <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-600 dark:text-[#a5b4fc]">
@@ -1947,28 +2082,20 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 <h3 className="mt-3 text-[14.5px] font-semibold text-slate-900 dark:text-white">
                                     {connState === "connected"
                                         ? isZh
-                                            ? "已连接！随时发问或开口说话"
-                                            : "Connected! Ask or speak now"
+                                            ? "已连接！直接开口说或下方提问"
+                                            : "Connected! Speak or ask below"
                                         : isZh
-                                          ? "AI 的文字、语音与画布操作会显示在这里"
-                                          : "Replies, voice transcripts & tool actions appear here"}
+                                          ? "语音转写、文字回复与画布操作都会显示在这里"
+                                          : "Voice transcripts, replies & tool actions appear here"}
                                 </h3>
-                                <p className="mt-1.5 max-w-xs text-[12.5px] leading-relaxed text-slate-500 dark:text-[#8a8f98]">
-                                    {connState === "connected"
-                                        ? isDuplex
-                                            ? isZh
-                                                ? "当前为 Duplex 1 纯语音全双工模式，请直接对着麦克风说话（英文效果最佳）。"
-                                                : "Duplex 1 is live — speak naturally into your microphone."
-                                            : isZh
-                                              ? "直接点击下方任意快捷问题，或输入你想问的；AI 会看着左侧实时画面用语音 + 文字回答你。"
-                                              : "Click any quick prompt below, type a message, or turn on the mic."
-                                        : !apiKey
-                                          ? isZh
-                                              ? "第一步：点击下方按钮填入你的 Gemini API Key（纯浏览器直连 Google，不会经过任何中转服务器）。"
-                                              : "Step 1: Enter your Gemini API key (direct browser-to-Google connection)."
-                                          : isZh
-                                            ? "Key 已准备好！点击下方按钮立即连通左侧画面并开始对话。"
-                                            : "Key ready! Click below to connect the live stream."}
+                                <p className="mt-1.5 max-w-xs text-[12.5px] leading-relaxed text-slate-500 dark:text-[#94a3b8]">
+                                    {!apiKey
+                                        ? isZh
+                                            ? "填入你的 Gemini API Key（纯浏览器直连 Google，零中转），立即开启实时音视频流对话。"
+                                            : "Enter your Gemini API key (direct browser-to-Google, zero relay) to start live voice & vision."
+                                        : isZh
+                                          ? "Key 已就绪！点击下方按钮开启麦克风 + 实时画布流，直接开口或打字对话。"
+                                          : "Key ready! Start the live voice + canvas stream below."}
                                 </p>
                                 {connState === "idle" && (
                                     <button
@@ -1992,9 +2119,37 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         ) : (
                             <div className="space-y-3">
                                 {messages.map((m) => {
+                                    if (m.role === "error") {
+                                        return (
+                                            <div
+                                                key={m.id}
+                                                className="rounded-xl border border-rose-500/30 bg-rose-500/[0.08] px-3.5 py-2.5 text-[12.5px] text-rose-800 dark:border-rose-500/35 dark:bg-rose-500/12 dark:text-rose-200"
+                                            >
+                                                <div className="flex items-start gap-2">
+                                                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                                                    <div className="flex-1">
+                                                        <div className="font-medium leading-relaxed">{m.text}</div>
+                                                        {m.isAuthError && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setKeyDraft(apiKey);
+                                                                    setKeyModalOpen(true);
+                                                                }}
+                                                                className="mt-2 inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-[11.5px] font-medium text-white transition hover:bg-rose-500"
+                                                            >
+                                                                <KeyRound className="h-3 w-3" />
+                                                                {isZh ? "重新填写 API Key" : "Update API Key"}
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    }
                                     if (m.role === "system") {
                                         return (
-                                            <div key={m.id} className="rounded-lg border border-slate-900/[0.06] bg-slate-50 px-3 py-2 text-center text-[11.5px] text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.025] dark:text-[#8a8f98]">
+                                            <div key={m.id} className="rounded-lg border border-slate-900/[0.06] bg-slate-50 px-3 py-2 text-center text-[11.5px] text-slate-600 dark:border-white/[0.06] dark:bg-white/[0.03] dark:text-[#94a3b8]">
                                                 {m.text}
                                             </div>
                                         );
@@ -2013,7 +2168,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     const isUser = m.role === "user";
                                     return (
                                         <div key={m.id} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
-                                            <div className="mb-1 flex items-center gap-1.5 px-1 font-mono text-[10px] text-slate-400 dark:text-[#6b717c]">
+                                            <div className="mb-1 flex items-center gap-1.5 px-1 font-mono text-[10px] text-slate-400 dark:text-[#94a3b8]">
                                                 <span>{isUser ? (isZh ? "你" : "You") : "Gemini"}</span>
                                                 <span>·</span>
                                                 <span>{m.time}</span>
@@ -2025,7 +2180,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 )}
                                             </div>
                                             <div
-                                                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                                                className={`max-w-[88%] rounded-2xl px-3.5 py-2 text-[13px] leading-relaxed ${
                                                     isUser
                                                         ? "bg-slate-900 text-white dark:bg-[#5e6ad2] dark:text-white"
                                                         : "border border-slate-900/[0.08] bg-white text-slate-800 dark:border-white/[0.08] dark:bg-[#14161d] dark:text-[#e6e8ec]"
@@ -2041,29 +2196,26 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     </div>
 
                     {/* Bottom Anchored Composer / Voice Prompt Bar */}
-                    <div className="border-t border-slate-900/[0.08] bg-slate-50/70 p-3.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                    <div className="border-t border-slate-900/[0.08] bg-slate-50/70 p-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
                         {isDuplex ? (
-                            <div className="space-y-2.5">
-                                <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2.5 text-[12px] text-slate-700 dark:border-[#818cf8]/25 dark:bg-[#5e6ad2]/12 dark:text-[#c7d2fe]">
-                                    <span>
-                                        {isZh
-                                            ? "🎙️ 当前为 Duplex 1 纯语音全双工模式：直接对着麦克风说话（无需打字），AI 说话时可随时插嘴打断。"
-                                            : "🎙️ Duplex 1 is voice-only full-duplex: speak directly into your mic & interrupt anytime."}
-                                    </span>
+                            <div className="space-y-2">
+                                <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2 text-[12px] text-slate-700 dark:border-[#818cf8]/25 dark:bg-[#5e6ad2]/12 dark:text-[#c7d2fe]">
+                                    {isZh
+                                        ? "🎙️ 当前为 Duplex 1 纯语音全双工模式：直接对着麦克风说话（无需打字），AI 说话时可随时插嘴打断。"
+                                        : "🎙️ Duplex 1 is voice-only full-duplex: speak directly into your mic & interrupt anytime."}
                                 </div>
                                 {connState === "idle" && (
                                     <button
                                         type="button"
                                         onClick={() => handleSelectModel(GEMINI_LIVE_1_MODEL)}
-                                        className="w-full rounded-lg border border-slate-900/10 bg-white py-1.5 text-[12px] font-medium text-slate-700 transition hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cfd3da]"
+                                        className="w-full rounded-lg border border-slate-900/10 bg-white py-1.5 text-[12px] font-medium text-slate-700 transition hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.05] dark:text-[#e2e8f0]"
                                     >
-                                        {isZh ? "想打字聊天或说中文？一键切回「语音 + 打字 (live-1)」" : "Want to type? Switch to Voice + Text (live-1)"}
+                                        {isZh ? "想同时支持打字和中文？切回「语音 + 打字 (live-1)」" : "Want typing too? Switch to Voice + Text (live-1)"}
                                     </button>
                                 )}
                             </div>
                         ) : (
                             <div className="space-y-2">
-                                {/* 1-Click Quick Prompts (so user never has to wonder what to ask!) */}
                                 <div className="flex flex-wrap gap-1.5">
                                     {quickTexts.map((qt) => (
                                         <button
@@ -2071,7 +2223,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             type="button"
                                             disabled={connState !== "connected" || sendingTurn}
                                             onClick={() => sendTextTurn(qt)}
-                                            className="rounded-lg border border-slate-900/10 bg-white px-2.5 py-1 text-left text-[11px] text-slate-600 transition hover:border-indigo-500/35 hover:text-indigo-700 disabled:opacity-45 dark:border-white/10 dark:bg-[#12141a] dark:text-[#a1a7b3] dark:hover:text-white"
+                                            className="rounded-lg border border-slate-900/10 bg-white px-2.5 py-1 text-left text-[11px] text-slate-700 transition hover:border-indigo-500/35 hover:text-indigo-700 disabled:opacity-65 dark:border-white/12 dark:bg-[#141720] dark:text-[#cbd5e1] dark:hover:text-white"
                                         >
                                             {qt}
                                         </button>
@@ -2091,19 +2243,23 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             }
                                         }}
                                         placeholder={
-                                            connState === "connected"
-                                                ? sendingTurn
-                                                    ? isZh
-                                                        ? "正在等待 Gemini 回复…"
-                                                        : "Waiting for Gemini reply…"
-                                                    : isZh
-                                                      ? "输入问题按回车发送（自动附带左侧实时画面）…"
-                                                      : "Type a message and press Enter (sends with live frame)…"
-                                                : isZh
-                                                  ? "请先点击「开始实时对话」连接 Gemini…"
-                                                  : "Click Start Live Session above to chat…"
+                                            connState === "connecting"
+                                                ? isZh
+                                                    ? "正在连接 Gemini Live…"
+                                                    : "Connecting to Gemini Live…"
+                                                : connState === "connected"
+                                                  ? sendingTurn
+                                                      ? isZh
+                                                          ? "正在等待 Gemini 回复…"
+                                                          : "Waiting for Gemini reply…"
+                                                      : isZh
+                                                        ? "输入问题按回车发送（也可直接开口说话）…"
+                                                        : "Type & press Enter (or just speak aloud)…"
+                                                  : isZh
+                                                    ? "点击上方「开始实时对话」即可语音或打字…"
+                                                    : "Click Start Live above to speak or type…"
                                         }
-                                        className="w-full rounded-xl border border-slate-900/12 bg-white px-3.5 py-2 text-[13px] text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none disabled:opacity-55 dark:border-white/10 dark:bg-[#0b0c0f] dark:text-white dark:placeholder-[#5f6570]"
+                                        className="w-full rounded-xl border border-slate-900/12 bg-white px-3 py-2 text-[12.5px] text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none disabled:opacity-70 dark:border-white/12 dark:bg-[#0b0c0f] dark:text-white dark:placeholder-[#94a3b8]"
                                     />
                                     <button
                                         type="button"
@@ -2118,13 +2274,12 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             </div>
                         )}
 
-                        {/* Subtle Collapsible Developer Wire Log Footer */}
-                        <div className="mt-2.5 flex items-center justify-between pt-1 text-[11px] text-slate-400 dark:text-[#6b717c]">
+                        <div className="mt-2 flex items-center justify-between pt-0.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
                             <div className="flex items-center gap-3">
                                 <button
                                     type="button"
                                     onClick={() => setShowLogs((v) => !v)}
-                                    className="inline-flex items-center gap-1 font-mono hover:text-slate-700 dark:hover:text-white"
+                                    className="inline-flex items-center gap-1 font-mono hover:text-slate-900 dark:hover:text-white"
                                 >
                                     <Terminal className="h-3 w-3" />
                                     <span>{isZh ? `协议日志 (${logs.length})` : `Wire logs (${logs.length})`}</span>
@@ -2135,27 +2290,28 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                         type="button"
                                         onClick={() => {
                                             setMessages([]);
-                                            captionsReducerRef.current.clear();
-                                            setCaptions([]);
+                                            setLiveSubtitle(null);
                                         }}
-                                        className="hover:text-slate-700 dark:hover:text-white"
+                                        className="hover:text-slate-900 dark:hover:text-white"
                                     >
                                         {isZh ? "清空对话" : "Clear chat"}
                                     </button>
                                 )}
                             </div>
-                            <span className="font-mono">{model} · {transport.toUpperCase()}</span>
+                            <span className="font-mono text-[10.5px]">{model} · {transport.toUpperCase()}</span>
                         </div>
                         {showLogs && (
                             <div className="mt-2 max-h-28 overflow-y-auto rounded-lg border border-slate-900/[0.08] bg-white p-2 font-mono text-[10.5px] leading-relaxed dark:border-white/[0.08] dark:bg-[#090a0d]">
                                 {logs.length === 0 ? (
-                                    <div className="text-slate-400">No events yet.</div>
+                                    <div className="text-slate-400 dark:text-[#94a3b8]">
+                                        {isZh ? "暂无协议事件。" : "No events yet."}
+                                    </div>
                                 ) : (
                                     logs.map((item) => (
                                         <div key={item.id} className="flex items-start gap-1.5 py-0.5">
                                             <span className="shrink-0 text-slate-400">{item.time}</span>
                                             <span className="shrink-0 font-semibold text-indigo-600 dark:text-[#a5b4fc]">[{item.tag}]</span>
-                                            <span className="break-all text-slate-700 dark:text-[#cfd3da]">{item.text}</span>
+                                            <span className="break-all text-slate-700 dark:text-[#cbd5e1]">{item.text}</span>
                                         </div>
                                     ))
                                 )}
@@ -2165,22 +2321,26 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 </div>
             </main>
 
-            {/* Linear-Style BYOK Gemini API Key Modal */}
+            {/* Linear-Style BYOK Gemini API Key Modal (supports Escape & backdrop dismissal!) */}
             <AnimatePresence>
                 {keyModalOpen && (
                     <motion.div
+                        role="dialog"
+                        aria-modal="true"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 px-4 backdrop-blur-sm dark:bg-black/75"
-                        onClick={() => setKeyModalOpen(false)}
+                        onPointerDown={(e) => {
+                            if (e.target === e.currentTarget) setKeyModalOpen(false);
+                        }}
                     >
                         <motion.div
                             initial={{ opacity: 0, scale: 0.96, y: 8 }}
                             animate={{ opacity: 1, scale: 1, y: 0 }}
                             exit={{ opacity: 0, scale: 0.96, y: 8 }}
                             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                            onClick={(e) => e.stopPropagation()}
+                            onPointerDown={(e) => e.stopPropagation()}
                             className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-900/12 bg-white shadow-2xl dark:border-white/15 dark:bg-[#101116]"
                         >
                             <div className="flex items-center justify-between border-b border-slate-900/[0.08] px-5 py-4 dark:border-white/[0.08]">
@@ -2193,6 +2353,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 <button
                                     type="button"
                                     onClick={() => setKeyModalOpen(false)}
+                                    aria-label="Close"
                                     className="rounded-md p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white"
                                 >
                                     <X className="h-4 w-4" />
@@ -2213,7 +2374,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 </div>
 
                                 <div>
-                                    <label className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-slate-700 dark:text-[#cfd3da]">
+                                    <label className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-slate-700 dark:text-[#cbd5e1]">
                                         <span>GEMINI_API_KEY</span>
                                         <a
                                             href="https://aistudio.google.com/apikey"
@@ -2247,7 +2408,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     </div>
                                 </div>
 
-                                <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-slate-600 dark:text-[#9ea4b0]">
+                                <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-slate-600 dark:text-[#cbd5e1]">
                                     <input
                                         type="checkbox"
                                         checked={rememberKey}
@@ -2268,18 +2429,20 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             onClick={() => {
                                                 setApiKey("");
                                                 setKeyDraft("");
+                                                setKeyInvalid(false);
                                                 try { localStorage.removeItem(KEY_STORAGE); } catch {}
                                                 setKeyModalOpen(false);
                                             }}
                                             className="mr-auto text-[12px] text-rose-600 hover:underline dark:text-rose-400"
                                         >
-                                            {isZh ? "清除 Key" : "Clear"}
+                                            {isZh ? "清除已存 Key" : "Clear saved key"}
                                         </button>
                                     )}
                                     <button
                                         type="button"
+                                        disabled={!keyDraft.trim()}
                                         onClick={() => saveApiKey(false)}
-                                        className="rounded-lg border border-slate-900/10 px-3 py-1.5 text-[12.5px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:text-[#9ea4b0] dark:hover:text-white"
+                                        className="rounded-lg border border-slate-900/10 px-3 py-1.5 text-[12.5px] text-slate-600 hover:text-slate-950 disabled:opacity-45 dark:border-white/10 dark:text-[#cbd5e1] dark:hover:text-white"
                                     >
                                         {isZh ? "仅保存" : "Save Only"}
                                     </button>

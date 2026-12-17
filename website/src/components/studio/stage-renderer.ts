@@ -6,6 +6,8 @@ export interface Stroke {
     color: string;
     size: number;
     points: Array<{ x: number; y: number }>;
+    label?: string;
+    labelPos?: { x: number; y: number };
 }
 
 export interface AiHighlight {
@@ -48,45 +50,45 @@ export function makePresetSketch(kind: "rocket" | "diagram" | "wireframe"): Stro
     if (kind === "rocket") {
         return [
             {
-                color: "#818cf8",
+                color: "#6366f1",
                 size: 5,
                 points: [
-                    { x: 400, y: 82 },
-                    { x: 446, y: 158 },
-                    { x: 446, y: 292 },
-                    { x: 354, y: 292 },
-                    { x: 354, y: 158 },
-                    { x: 400, y: 82 },
+                    { x: 400, y: 78 },
+                    { x: 448, y: 156 },
+                    { x: 448, y: 292 },
+                    { x: 352, y: 292 },
+                    { x: 352, y: 156 },
+                    { x: 400, y: 78 },
                 ],
             },
             {
-                color: "#38bdf8",
+                color: "#0ea5e9",
                 size: 5,
                 points: [
-                    { x: 354, y: 240 },
-                    { x: 310, y: 312 },
-                    { x: 354, y: 292 },
+                    { x: 352, y: 238 },
+                    { x: 306, y: 312 },
+                    { x: 352, y: 292 },
                 ],
             },
             {
-                color: "#38bdf8",
+                color: "#0ea5e9",
                 size: 5,
                 points: [
-                    { x: 446, y: 240 },
-                    { x: 490, y: 312 },
-                    { x: 446, y: 292 },
+                    { x: 448, y: 238 },
+                    { x: 494, y: 312 },
+                    { x: 448, y: 292 },
                 ],
             },
             {
-                color: "#34d399",
+                color: "#10b981",
                 size: 5,
                 points: [
-                    { x: 400, y: 170 },
-                    { x: 420, y: 185 },
-                    { x: 416, y: 208 },
-                    { x: 384, y: 208 },
-                    { x: 380, y: 185 },
-                    { x: 400, y: 170 },
+                    { x: 400, y: 168 },
+                    { x: 421, y: 184 },
+                    { x: 416, y: 209 },
+                    { x: 384, y: 209 },
+                    { x: 379, y: 184 },
+                    { x: 400, y: 168 },
                 ],
             },
             {
@@ -94,9 +96,9 @@ export function makePresetSketch(kind: "rocket" | "diagram" | "wireframe"): Stro
                 size: 6,
                 points: [
                     { x: 374, y: 304 },
-                    { x: 388, y: 365 },
+                    { x: 388, y: 368 },
                     { x: 400, y: 328 },
-                    { x: 414, y: 372 },
+                    { x: 414, y: 374 },
                     { x: 426, y: 304 },
                 ],
             },
@@ -105,99 +107,180 @@ export function makePresetSketch(kind: "rocket" | "diagram" | "wireframe"): Stro
 
     if (kind === "diagram") {
         return [
+            // Node 1: Browser
             {
-                color: "#38bdf8",
+                color: "#0ea5e9",
                 size: 4,
                 points: [
-                    { x: 96, y: 170 },
-                    { x: 240, y: 170 },
-                    { x: 240, y: 270 },
-                    { x: 96, y: 270 },
-                    { x: 96, y: 170 },
+                    { x: 74, y: 164 },
+                    { x: 226, y: 164 },
+                    { x: 226, y: 274 },
+                    { x: 74, y: 274 },
+                    { x: 74, y: 164 },
+                ],
+                label: "Browser",
+                labelPos: { x: 150, y: 224 },
+            },
+            // Arrow 1 shaft + head
+            {
+                color: "#64748b",
+                size: 3.5,
+                points: [
+                    { x: 234, y: 219 },
+                    { x: 316, y: 219 },
                 ],
             },
             {
-                color: "#94a3b8",
-                size: 4,
+                color: "#64748b",
+                size: 3.5,
                 points: [
-                    { x: 248, y: 220 },
-                    { x: 332, y: 220 },
+                    { x: 304, y: 208 },
+                    { x: 318, y: 219 },
+                    { x: 304, y: 230 },
+                ],
+            },
+            // Node 2: OpenDive Core
+            {
+                color: "#6366f1",
+                size: 4.5,
+                points: [
+                    { x: 326, y: 142 },
+                    { x: 494, y: 142 },
+                    { x: 494, y: 296 },
+                    { x: 326, y: 296 },
+                    { x: 326, y: 142 },
+                ],
+                label: "OpenDive",
+                labelPos: { x: 410, y: 224 },
+            },
+            // Arrow 2 shaft + head
+            {
+                color: "#64748b",
+                size: 3.5,
+                points: [
+                    { x: 502, y: 219 },
+                    { x: 576, y: 219 },
                 ],
             },
             {
-                color: "#818cf8",
-                size: 5,
+                color: "#64748b",
+                size: 3.5,
                 points: [
-                    { x: 340, y: 150 },
-                    { x: 500, y: 150 },
-                    { x: 500, y: 290 },
-                    { x: 340, y: 290 },
-                    { x: 340, y: 150 },
+                    { x: 564, y: 208 },
+                    { x: 578, y: 219 },
+                    { x: 564, y: 230 },
                 ],
             },
+            // Node 3: Gemini Live
             {
-                color: "#94a3b8",
+                color: "#10b981",
                 size: 4,
                 points: [
-                    { x: 508, y: 220 },
-                    { x: 582, y: 220 },
+                    { x: 586, y: 164 },
+                    { x: 730, y: 164 },
+                    { x: 730, y: 274 },
+                    { x: 586, y: 274 },
+                    { x: 586, y: 164 },
                 ],
-            },
-            {
-                color: "#34d399",
-                size: 4,
-                points: [
-                    { x: 590, y: 170 },
-                    { x: 710, y: 170 },
-                    { x: 710, y: 270 },
-                    { x: 590, y: 270 },
-                    { x: 590, y: 170 },
-                ],
+                label: "Gemini Live",
+                labelPos: { x: 658, y: 224 },
             },
         ];
     }
 
+    // Rich UI Wireframe
     return [
+        // Outer app frame
         {
-            color: "#818cf8",
+            color: "#6366f1",
             size: 4,
             points: [
-                { x: 110, y: 74 },
-                { x: 690, y: 74 },
-                { x: 690, y: 386 },
-                { x: 110, y: 386 },
-                { x: 110, y: 74 },
+                { x: 102, y: 66 },
+                { x: 698, y: 66 },
+                { x: 698, y: 386 },
+                { x: 102, y: 386 },
+                { x: 102, y: 66 },
             ],
         },
+        // Top nav divider
         {
-            color: "#38bdf8",
+            color: "#0ea5e9",
             size: 3.5,
             points: [
-                { x: 110, y: 126 },
-                { x: 690, y: 126 },
+                { x: 102, y: 118 },
+                { x: 698, y: 118 },
+            ],
+            label: "NAVBAR",
+            labelPos: { x: 164, y: 97 },
+        },
+        // Sidebar nav column
+        {
+            color: "#64748b",
+            size: 3,
+            points: [
+                { x: 236, y: 118 },
+                { x: 236, y: 386 },
+            ],
+            label: "MENU",
+            labelPos: { x: 168, y: 162 },
+        },
+        // Sidebar items
+        {
+            color: "#94a3b8",
+            size: 3,
+            points: [
+                { x: 128, y: 194 },
+                { x: 208, y: 194 },
             ],
         },
         {
-            color: "#34d399",
-            size: 4,
+            color: "#94a3b8",
+            size: 3,
             points: [
-                { x: 144, y: 160 },
-                { x: 390, y: 160 },
-                { x: 390, y: 350 },
-                { x: 144, y: 350 },
-                { x: 144, y: 160 },
+                { x: 128, y: 224 },
+                { x: 194, y: 224 },
             ],
         },
+        // Main hero card
+        {
+            color: "#10b981",
+            size: 3.5,
+            points: [
+                { x: 266, y: 146 },
+                { x: 668, y: 146 },
+                { x: 668, y: 256 },
+                { x: 266, y: 256 },
+                { x: 266, y: 146 },
+            ],
+            label: "HERO METRICS",
+            labelPos: { x: 467, y: 206 },
+        },
+        // Bottom two stat cards + CTA button
         {
             color: "#f59e0b",
-            size: 4,
+            size: 3.5,
             points: [
-                { x: 422, y: 160 },
-                { x: 654, y: 160 },
-                { x: 654, y: 246 },
-                { x: 422, y: 246 },
-                { x: 422, y: 160 },
+                { x: 266, y: 278 },
+                { x: 454, y: 278 },
+                { x: 454, y: 360 },
+                { x: 266, y: 360 },
+                { x: 266, y: 278 },
             ],
+            label: "CHART",
+            labelPos: { x: 360, y: 324 },
+        },
+        {
+            color: "#fb7185",
+            size: 3.5,
+            points: [
+                { x: 478, y: 278 },
+                { x: 668, y: 278 },
+                { x: 668, y: 360 },
+                { x: 478, y: 360 },
+                { x: 478, y: 278 },
+            ],
+            label: "CTA",
+            labelPos: { x: 573, y: 324 },
         },
     ];
 }
@@ -223,14 +306,22 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
         const dh = vh * scale;
         ctx.drawImage(state.videoEl, (W - dw) / 2, (H - dh) / 2, dw, dh);
         ctx.restore();
-        drawStrokes(ctx, state.strokes);
+        drawStrokes(ctx, state.strokes, true);
         drawAiAnnotations(ctx, state.highlights, state.notes, now, isZh);
         return;
     }
 
-    // Waiting placeholder for Screen / Camera (an interactive React CTA button sits on top!)
+    // Refined Linear empty state for Screen / Camera (interactive CTA sits cleanly over this!)
     if (state.mode === "screen" || state.mode === "camera") {
-        ctx.fillStyle = state.isDark ? "#0b0d12" : "#f5f7fb";
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        if (state.isDark) {
+            grad.addColorStop(0, "#0b0d14");
+            grad.addColorStop(1, "#111626");
+        } else {
+            grad.addColorStop(0, "#f8fafc");
+            grad.addColorStop(1, "#eef2ff");
+        }
+        ctx.fillStyle = grad;
         ctx.fillRect(0, 0, W, H);
         drawMicroGrid(ctx, W, H, state.isDark);
         return;
@@ -243,33 +334,33 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
         drawMicroGrid(ctx, W, H, state.isDark);
 
         if (state.strokes.length === 0) {
-            ctx.fillStyle = state.isDark ? "rgba(148,163,184,0.55)" : "rgba(100,116,139,0.65)";
+            ctx.fillStyle = state.isDark ? "rgba(148,163,184,0.65)" : "rgba(100,116,139,0.75)";
             ctx.font = "500 16px Inter, 'PingFang SC', system-ui, sans-serif";
             ctx.textAlign = "center";
             ctx.fillText(
                 isZh
                     ? "按住鼠标在这里随手涂鸦 — Gemini 会实时看着画面回应你"
-                    : "Draw freely here — Gemini watches at 1 FPS & reacts live",
+                    : "Draw freely here — Gemini watches live & responds out loud",
                 W / 2,
                 H / 2 - 8,
             );
             ctx.font = "12.5px 'JetBrains Mono', 'PingFang SC', monospace";
             ctx.fillText(
                 isZh
-                    ? "也可以直接点击下方「火箭 / 架构图 / 界面草图」一键加载示例"
-                    : "Or load a Rocket / Diagram / Wireframe preset below",
+                    ? "也可以点下方「火箭 / 架构图 / 界面草图」一键加载示例"
+                    : "Or load a Rocket / Diagram / UI preset below",
                 W / 2,
                 H / 2 + 20,
             );
             ctx.textAlign = "left";
         }
 
-        drawStrokes(ctx, state.strokes);
+        drawStrokes(ctx, state.strokes, state.isDark);
         drawAiAnnotations(ctx, state.highlights, state.notes, now, isZh);
         return;
     }
 
-    // 3. Linear-Style Production Ops Dashboard + Privacy Mask Demo
+    // 3. Linear-Style Production Ops Dashboard + Privacy Mask Demo (WCAG AA high-contrast text)
     ctx.fillStyle = "#0b0d12";
     ctx.fillRect(0, 0, W, H);
     drawMicroGrid(ctx, W, H, true);
@@ -277,7 +368,7 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
     // Top Header Bar
     ctx.fillStyle = "#12151e";
     ctx.fillRect(0, 0, W, 76);
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.strokeStyle = "rgba(255,255,255,0.09)";
     ctx.beginPath();
     ctx.moveTo(0, 76);
     ctx.lineTo(W, 76);
@@ -285,57 +376,57 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
 
     ctx.fillStyle = "#f8fafc";
     ctx.font = "600 17px Inter, 'PingFang SC', system-ui, sans-serif";
-    ctx.fillText(isZh ? "生产发布控制台 · us-east-1" : "Production Cluster · us-east-1", 24, 35);
-    ctx.fillStyle = "#8a8f98";
+    ctx.fillText(isZh ? "生产发布控制台 · us-east-1" : "Production Cluster · us-east-1", 24, 34);
+    ctx.fillStyle = "#cbd5e1";
     ctx.font = "12px 'JetBrains Mono', 'PingFang SC', monospace";
     ctx.fillText(
         isZh
-            ? "OpenDive 色度差分 · 物理隐私遮罩 · 语音/文本实时工具控制"
+            ? "OpenDive 色度差分 · 物理隐私遮罩 · 实时工具控制"
             : "OpenDive RGB Chromatic Diff · Privacy Masking · Live Tools",
         24,
-        57,
+        56,
     );
 
     // Top-right Secret Credential Box (default target for privacy mask!)
-    ctx.fillStyle = "#221614";
+    ctx.fillStyle = "#241714";
     ctx.beginPath();
     ctx.roundRect(536, 14, 240, 48, 8);
     ctx.fill();
-    ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
+    ctx.strokeStyle = "rgba(245, 158, 11, 0.65)";
     ctx.stroke();
-    ctx.fillStyle = "#fbbf24";
-    ctx.font = "600 10px 'JetBrains Mono', 'PingFang SC', monospace";
+    ctx.fillStyle = "#fcd34d";
+    ctx.font = "600 10.5px 'JetBrains Mono', 'PingFang SC', monospace";
     ctx.fillText(isZh ? "机密生产密钥（敏感区域）" : "SECRET PRODUCTION KEY", 550, 32);
     ctx.fillStyle = "#fef3c7";
     ctx.font = "600 13px 'JetBrains Mono', monospace";
     ctx.fillText("sk-live-9482-OPENDIVE", 550, 51);
 
     // Isoluminant Red / Green Status Card
-    ctx.fillStyle = "#121620";
+    ctx.fillStyle = "#121722";
     ctx.beginPath();
-    ctx.roundRect(24, 102, 360, 144, 12);
+    ctx.roundRect(24, 100, 360, 144, 12);
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.09)";
+    ctx.strokeStyle = "rgba(255,255,255,0.11)";
     ctx.stroke();
 
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#cbd5e1";
     ctx.font = "500 12.5px Inter, 'PingFang SC', system-ui, sans-serif";
     ctx.fillText(
         isZh ? "等亮度红/绿状态灯（可命令 AI 直接切换）" : "Isoluminant Status Badge (AI Tool Controllable)",
         42,
-        128,
+        126,
     );
 
-    ctx.fillStyle = state.statusHealthy ? "rgb(42, 134, 54)" : "rgb(214, 54, 54)";
+    ctx.fillStyle = state.statusHealthy ? "rgb(34, 139, 62)" : "rgb(214, 54, 54)";
     ctx.beginPath();
-    ctx.roundRect(42, 146, 184, 56, 10);
+    ctx.roundRect(42, 144, 184, 56, 10);
     ctx.fill();
     ctx.fillStyle = "#ffffff";
     ctx.font = "700 16px 'JetBrains Mono', monospace";
-    ctx.fillText(state.statusHealthy ? "● HEALTHY" : "● ALERT", 64, 180);
+    ctx.fillText(state.statusHealthy ? "● HEALTHY" : "● ALERT", 64, 178);
 
-    ctx.fillStyle = "#64748b";
-    ctx.font = "11.5px 'JetBrains Mono', 'PingFang SC', monospace";
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "12px 'JetBrains Mono', 'PingFang SC', monospace";
     ctx.fillText(
         state.statusHealthy
             ? isZh
@@ -345,63 +436,63 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
               ? "延迟 p99: 1,840ms · Redis 告警"
               : "p99: 1,840ms · Redis latency spike",
         42,
-        226,
+        225,
     );
 
     // Blinking Caret Search Box Card
-    ctx.fillStyle = "#121620";
+    ctx.fillStyle = "#121722";
     ctx.beginPath();
-    ctx.roundRect(408, 102, 368, 144, 12);
+    ctx.roundRect(408, 100, 368, 144, 12);
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.09)";
+    ctx.strokeStyle = "rgba(255,255,255,0.11)";
     ctx.stroke();
 
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#cbd5e1";
     ctx.font = "500 12.5px Inter, 'PingFang SC', system-ui, sans-serif";
     ctx.fillText(
         isZh ? "闪烁光标过滤（静止时 0 帧发送）" : "Blinking Caret Filter (Zero False Wakes)",
         426,
-        128,
+        126,
     );
 
     ctx.fillStyle = "#090b10";
     ctx.beginPath();
-    ctx.roundRect(426, 148, 332, 44, 8);
+    ctx.roundRect(426, 146, 332, 44, 8);
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.strokeStyle = "rgba(255,255,255,0.14)";
     ctx.stroke();
 
-    ctx.fillStyle = "#cbd5e1";
+    ctx.fillStyle = "#e2e8f0";
     ctx.font = "14px 'JetBrains Mono', monospace";
-    ctx.fillText("filter: service=checkout", 440, 175);
+    ctx.fillText("filter: service=checkout", 440, 173);
     if (state.caretEnabled && Math.floor(now / 520) % 2 === 0) {
-        ctx.fillStyle = "#e2e8f0";
-        ctx.fillRect(646, 160, 2, 20);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillRect(646, 158, 2, 20);
     }
 
-    ctx.fillStyle = "#64748b";
-    ctx.font = "11.5px 'JetBrains Mono', 'PingFang SC', monospace";
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "12px 'JetBrains Mono', 'PingFang SC', monospace";
     ctx.fillText(
-        isZh ? "2px 光标闪烁已被本地过滤（不消耗 Token）" : "2px caret rejected locally (0 frames sent)",
+        isZh ? "2px 光标闪烁已被本地过滤（不耗 Token）" : "2px caret rejected locally (0 frames sent)",
         426,
-        226,
+        225,
     );
 
     // Bottom Live Latency Sparkline Card
-    ctx.fillStyle = "#121620";
+    ctx.fillStyle = "#121722";
     ctx.beginPath();
-    ctx.roundRect(24, 268, 752, 156, 12);
+    ctx.roundRect(24, 266, 752, 158, 12);
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.09)";
+    ctx.strokeStyle = "rgba(255,255,255,0.11)";
     ctx.stroke();
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#cbd5e1";
     ctx.font = "500 12.5px Inter, 'PingFang SC', system-ui, sans-serif";
     ctx.fillText(
         isZh
-            ? "实时延迟趋势 · 试试告诉 Gemini「把红灯切绿并贴便签」"
-            : "Live Latency Trend · Tell Gemini to flip status or drop a sticky note",
+            ? "实时延迟趋势 · 试试命令 Gemini「把红灯切绿并贴便签」"
+            : "Live Latency Trend · Tell Gemini to flip status or pin a note",
         42,
-        294,
+        292,
     );
 
     const bars = state.statusHealthy
@@ -411,12 +502,12 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
         const bx = 46 + i * 44;
         const bh = Math.round(v * 0.85);
         ctx.fillStyle = state.statusHealthy
-            ? "rgba(52, 211, 153, 0.72)"
+            ? "rgba(52, 211, 153, 0.78)"
             : v > 70
-              ? "rgba(239, 68, 68, 0.82)"
-              : "rgba(129, 140, 248, 0.7)";
+              ? "rgba(239, 68, 68, 0.85)"
+              : "rgba(129, 140, 248, 0.75)";
         ctx.beginPath();
-        ctx.roundRect(bx, 402 - bh, 26, bh, 4);
+        ctx.roundRect(bx, 404 - bh, 26, bh, 4);
         ctx.fill();
     });
 
@@ -435,12 +526,12 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
         ctx.fillText(isZh ? "仅触发局部 ROI 变化帧" : "Localized ROI change detected", 510, 391);
     }
 
-    drawStrokes(ctx, state.strokes);
+    drawStrokes(ctx, state.strokes, true);
     drawAiAnnotations(ctx, state.highlights, state.notes, now, isZh);
 }
 
 function drawMicroGrid(ctx: CanvasRenderingContext2D, W: number, H: number, isDark: boolean) {
-    ctx.strokeStyle = isDark ? "rgba(255,255,255,0.035)" : "rgba(15,23,42,0.05)";
+    ctx.strokeStyle = isDark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.05)";
     ctx.lineWidth = 1;
     for (let x = 40; x < W; x += 40) {
         ctx.beginPath();
@@ -456,19 +547,27 @@ function drawMicroGrid(ctx: CanvasRenderingContext2D, W: number, H: number, isDa
     }
 }
 
-function drawStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[]) {
+function drawStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], isDark: boolean) {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const s of strokes) {
-        if (s.points.length < 2) continue;
-        ctx.strokeStyle = s.color;
-        ctx.lineWidth = s.size;
-        ctx.beginPath();
-        ctx.moveTo(s.points[0].x, s.points[0].y);
-        for (let i = 1; i < s.points.length; i++) {
-            ctx.lineTo(s.points[i].x, s.points[i].y);
+        if (s.points.length >= 2) {
+            ctx.strokeStyle = s.color;
+            ctx.lineWidth = s.size;
+            ctx.beginPath();
+            ctx.moveTo(s.points[0].x, s.points[0].y);
+            for (let i = 1; i < s.points.length; i++) {
+                ctx.lineTo(s.points[i].x, s.points[i].y);
+            }
+            ctx.stroke();
         }
-        ctx.stroke();
+        if (s.label && s.labelPos) {
+            ctx.fillStyle = isDark ? "#e2e8f0" : "#1e293b";
+            ctx.font = "600 13px 'JetBrains Mono', Inter, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(s.label, s.labelPos.x, s.labelPos.y);
+            ctx.textAlign = "left";
+        }
     }
     ctx.lineWidth = 1;
 }
@@ -487,9 +586,9 @@ function drawAiAnnotations(
         const rw = (h.width / 1000) * STAGE_W;
         const rh = (h.height / 1000) * STAGE_H;
 
-        ctx.fillStyle = `rgba(99, 102, 241, ${0.13 * pulse})`;
+        ctx.fillStyle = `rgba(99, 102, 241, ${0.1 * pulse})`;
         ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle = `rgba(129, 140, 248, ${0.72 + 0.28 * pulse})`;
+        ctx.strokeStyle = `rgba(129, 140, 248, ${0.75 + 0.25 * pulse})`;
         ctx.lineWidth = 2.5;
         ctx.strokeRect(rx, ry, rw, rh);
 
@@ -501,7 +600,7 @@ function drawAiAnnotations(
         ctx.roundRect(rx, ly, textW, 22, 6);
         ctx.fill();
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(h.label.slice(0, 32), rx + 9, ly + 15);
+        ctx.fillText(h.label.slice(0, 30), rx + 9, ly + 15);
     }
 
     for (const n of notes) {
@@ -516,7 +615,7 @@ function drawAiAnnotations(
 
         ctx.fillStyle = palette.bg;
         ctx.beginPath();
-        ctx.roundRect(nx, ny, 198, 52, 9);
+        ctx.roundRect(nx, ny, 196, 52, 9);
         ctx.fill();
         ctx.strokeStyle = palette.border;
         ctx.lineWidth = 1.5;
@@ -549,14 +648,17 @@ export function drawHudOverlays(
         const mw = opts.maskRect.width * STAGE_W;
         const mh = opts.maskRect.height * STAGE_H;
         ctx.save();
+        // Repaint solid black over any grid lines that might overlap the masked area
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(mx, my, mw, mh);
         ctx.strokeStyle = "rgba(245, 158, 11, 0.92)";
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.75;
         ctx.setLineDash([5, 4]);
         ctx.strokeRect(mx, my, mw, mh);
         ctx.setLineDash([]);
-        ctx.fillStyle = "#fbbf24";
+        ctx.fillStyle = "#fcd34d";
         ctx.font = "700 10.5px 'JetBrains Mono', 'PingFang SC', monospace";
-        ctx.fillText(isZh ? "物理隐私遮罩（可拖动）" : "PRIVACY MASK (DRAG)", mx + 8, my + 17);
+        ctx.fillText(isZh ? "⋮⋮ 隐私遮罩框（按住拖动）" : "⋮⋮ PRIVACY MASK (DRAG)", mx + 8, my + 18);
         ctx.restore();
     }
 
