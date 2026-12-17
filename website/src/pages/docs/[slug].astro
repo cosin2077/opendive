@@ -1,0 +1,15 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import { DOC_ITEMS, renderDoc } from "../../lib/docs";
+
+export function getStaticPaths() {
+    return DOC_ITEMS.map((item) => ({
+        params: { slug: item.slug },
+    }));
+}
+
+const { slug } = Astro.params;
+const doc = await renderDoc(slug!, "en");
+---
+
+<DocsLayout doc={doc} locale="en" currentPath={`/docs/${slug}`} />

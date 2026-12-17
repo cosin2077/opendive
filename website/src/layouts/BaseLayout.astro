@@ -1,0 +1,83 @@
+---
+import "../styles/global.css";
+
+interface Props {
+    title: string;
+    description: string;
+    locale?: "en" | "zh";
+    canonicalPath?: string;
+}
+
+const { title, description, locale = "en", canonicalPath = "/" } = Astro.props;
+const canonicalUrl = new URL(canonicalPath, "https://opendive.baserun.link").toString();
+---
+
+<!doctype html>
+<html lang={locale === "zh" ? "zh-CN" : "en"}>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>{title}</title>
+        <meta name="description" content={description} />
+        <link rel="canonical" href={canonicalUrl} />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM Agent Onboarding" />
+
+        <meta property="og:type" content="website" />
+        <meta property="og:url" content={canonicalUrl} />
+        <meta property="og:title" content={title} />
+        <meta property="og:description" content={description} />
+        <meta property="og:site_name" content="OpenDive" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={title} />
+        <meta name="twitter:description" content={description} />
+
+        <!-- Zero-flash theme initialization (Light default) -->
+        <script is:inline>
+            (() => {
+                try {
+                    const stored = localStorage.getItem("opendive-theme");
+                    if (stored === "dark") {
+                        document.documentElement.classList.add("dark");
+                    } else {
+                        document.documentElement.classList.remove("dark");
+                    }
+                } catch {}
+            })();
+        </script>
+
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+            rel="stylesheet"
+        />
+    </head>
+    <body
+        class="min-h-screen bg-[#fcfcfd] text-[#0f1115] selection:bg-[#5e6ad2]/20 selection:text-[#0f1115] dark:bg-[#08090a] dark:text-[#f7f8f8] dark:selection:bg-[#5e6ad2]/40 dark:selection:text-white"
+    >
+        <slot />
+
+        <script is:inline>
+            document.addEventListener("click", async (event) => {
+                const btn = event.target.closest?.(".copy-code-btn");
+                if (!btn) return;
+                const b64 = btn.getAttribute("data-code-b64");
+                if (!b64) return;
+                try {
+                    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+                    const text = new TextDecoder().decode(bytes);
+                    await navigator.clipboard.writeText(text);
+                    const isZhDoc = (document.documentElement.lang || "").toLowerCase().startsWith("zh");
+                    const original = btn.textContent;
+                    btn.textContent = isZhDoc ? "已复制" : "Copied";
+                    btn.classList.add("text-emerald-600", "dark:text-emerald-400", "border-emerald-500/40");
+                    setTimeout(() => {
+                        btn.textContent = original || (isZhDoc ? "复制" : "Copy");
+                        btn.classList.remove("text-emerald-600", "dark:text-emerald-400", "border-emerald-500/40");
+                    }, 1600);
+                } catch {}
+            });
+        </script>
+    </body>
+</html>

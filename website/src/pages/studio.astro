@@ -1,0 +1,16 @@
+---
+import { StudioApp } from "../components/studio/StudioApp";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { buildSearchIndex } from "../lib/docs";
+
+const searchIndex = await buildSearchIndex("en");
+---
+
+<BaseLayout
+    title="OpenDive Live Studio — Interactive Gemini Live 1 & Duplex 1 Full-Duplex App"
+    description="Experience Gemini Live 1 (GA) and Gemini Live Duplex 1 full-duplex 1 FPS video streaming with physical privacy masks, live co-drawing, screen sharing & real-time tool calling."
+    locale="en"
+    canonicalPath="/studio"
+>
+    <StudioApp client:only="react" locale="en" currentPath="/studio" searchIndex={searchIndex} />
+</BaseLayout>

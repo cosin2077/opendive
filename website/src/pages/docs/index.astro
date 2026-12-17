@@ -1,0 +1,8 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import { renderDoc } from "../../lib/docs";
+
+const doc = await renderDoc("getting-started", "en");
+---
+
+<DocsLayout doc={doc} locale="en" currentPath="/docs/getting-started" />

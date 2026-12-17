@@ -1,0 +1,89 @@
+# OpenDive (@opendive/stream) — LLM & Coding Agent Onboarding
+
+> Zero-dependency hybrid visual perception stream, 0-LLM instant action lane, safety orchestrator, MCP server, and Gemini Live 1 / Duplex 1 adapter for Browser & Coding Agents.
+
+- Website: https://opendive.baserun.link/
+- Live Studio (Gemini Live 1 & Duplex 1 BYOK): https://opendive.baserun.link/studio
+- npm Package: https://www.npmjs.com/package/@opendive/stream
+- GitHub Repository: https://github.com/cosin2077/opendive
+- License: MIT
+
+## Install
+
+```sh
+npm install @opendive/stream
+```
+
+## Subpath Exports (Tree-Shakeable, Zero Runtime Dependencies)
+
+- `@opendive/stream` — `createStream`, `cropPixels`, `createFrameDiffer`, `overlayCoordinateGrid`, `mapGridPointToViewport`
+- `@opendive/stream/hybrid` — `decideObservation`, `matchElement` (cross-modal DOM vs Vision router)
+- `@opendive/stream/safety` — `createSafetyGate`, `isRiskyText`, `isSafeBackOut` (SafetyGate v2.1)
+- `@opendive/stream/instant` — `matchInstantAction` (EN+ZH+ES 0-LLM deterministic fast lane)
+- `@opendive/stream/orchestrator` — `createOrchestrator`, `parseActions`, `createSafetyGate`, `matchInstantAction`
+- `@opendive/stream/gemini` — `createLiveInteraction`, `mintInteractionAuthToken`, `exchangeWebRtcOffer`, `geminiLiveInteractions`, `createRollingCaptions`, `GEMINI_LIVE_1_MODEL`, `GEMINI_LIVE_DUPLEX_1_MODEL`, `geminiLive`, `buildGeminiLiveConfig`
+- `@opendive/stream/llm` — `resolveLlmConfig`, `createVisionClient`, `createVisualGrounder`, `parseDotEnv`
+- `@opendive/stream/browser` — `attachVideo`, `attachAudioTrack`, `createMaskedVideoTrack`, `jpeg`
+- `@opendive/stream/session` — `createDive` (bounded session lifecycle + barge-in fencing)
+- `@opendive/stream/mcp` — `createOpenDiveMcpHandler` (JSON-RPC 2.0 MCP server)
+
+## Connect as MCP Server (Claude Code / Codex / Antigravity / Cursor / Hermes)
+
+```json
+{
+  "mcpServers": {
+    "opendive": {
+      "command": "npx",
+      "args": ["-y", "-p", "@opendive/stream", "opendive-mcp"],
+      "env": {
+        "GEMINI_API_KEY": "your_key_optional_for_canvas_grounding"
+      }
+    }
+  }
+}
+```
+
+Tools exposed by `opendive-mcp`:
+1. `opendive_navigate` — Navigate to URL and return page title + element summary.
+2. `opendive_observe` — Hybrid DOM/AX + chromatic diff observation (0 screenshots on structured DOM; cropped ROI / full screenshot only when needed).
+3. `opendive_act` — Execute instant or planned actions gated by SafetyGate v2.1.
+4. `opendive_wait_visual` — Causal visual settle wait (`afterCapturedAt`).
+5. `opendive_ground` — Cascade Visual Grounder (Level-0 AX -> Level-1 `0..1000` grid -> Level-2 zoom refinement) for canvas/charts/maps.
+
+## Gemini Live 1 & Gemini Live Duplex 1 (Live Interactions API)
+
+```ts
+import { createLiveInteraction, geminiLiveInteractions, GEMINI_LIVE_DUPLEX_1_MODEL } from '@opendive/stream/gemini'
+import { createDive } from '@opendive/stream/session'
+
+const session = await createLiveInteraction({
+  apiKey: process.env.GEMINI_API_KEY!,
+  model: GEMINI_LIVE_DUPLEX_1_MODEL, // or 'gemini-live-1'
+  thinkingLevel: 'low',
+  speechConfig: [{ voice: 'Puck', language: 'en-US' }],
+  mintAuthToken: true,
+})
+
+const dive = createDive({
+  sourceId: 'screen',
+  maxFps: 1,
+  masks: [{ x: 0.67, y: 0.04, width: 0.30, height: 0.16 }],
+  provider: geminiLiveInteractions({
+    interactionId: session.interactionId,
+    authToken: session.authToken,
+    model: GEMINI_LIVE_DUPLEX_1_MODEL,
+    overlayGrid: true,
+  }),
+  onEvent: ev => console.log(ev),
+})
+await dive.start()
+```
+
+## Key Docs
+
+- Quick Start: https://opendive.baserun.link/docs/getting-started
+- Architecture: https://opendive.baserun.link/docs/architecture
+- Benchmarks: https://opendive.baserun.link/docs/benchmarks
+- Gemini & LLM Setup: https://opendive.baserun.link/docs/llm-configuration
+- MCP Guide: https://opendive.baserun.link/docs/mcp-guide
+- Changelog: https://opendive.baserun.link/docs/changelog

@@ -1,0 +1,16 @@
+---
+import { StudioApp } from "../../components/studio/StudioApp";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { buildSearchIndex } from "../../lib/docs";
+
+const searchIndex = await buildSearchIndex("zh");
+---
+
+<BaseLayout
+    title="OpenDive Live Studio — Gemini Live 1 & Duplex 1 全双工视频流在线体验台"
+    description="填入 Gemini API Key 零中转直连体验 Gemini Live 1 与 Duplex 1 全双工视频流：实时画板竞猜、可拖拽隐私遮罩、屏幕/摄像头共享与实时工具调用。"
+    locale="zh"
+    canonicalPath="/zh/studio"
+>
+    <StudioApp client:only="react" locale="zh" currentPath="/zh/studio" searchIndex={searchIndex} />
+</BaseLayout>

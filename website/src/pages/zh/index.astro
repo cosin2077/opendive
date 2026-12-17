@@ -1,0 +1,16 @@
+---
+import { LandingPage } from "../../components/LandingPage";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { buildSearchIndex } from "../../lib/docs";
+
+const searchIndex = await buildSearchIndex("zh");
+---
+
+<BaseLayout
+    title="OpenDive — 为 Agent 而生的实时混合视觉感知流 & Gemini Live Duplex 1 SDK"
+    description="零依赖混合视觉感知流、0-LLM 瞬时快车道、像素级隐私遮罩、SafetyGate v2.1、MCP 服务与 Gemini Live 1 / Duplex 1 全双工音视频适配层。"
+    locale="zh"
+    canonicalPath="/zh"
+>
+    <LandingPage client:load locale="zh" currentPath="/zh" searchIndex={searchIndex} />
+</BaseLayout>

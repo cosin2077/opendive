@@ -1,0 +1,16 @@
+---
+import { LandingPage } from "../components/LandingPage";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { buildSearchIndex } from "../lib/docs";
+
+const searchIndex = await buildSearchIndex("en");
+---
+
+<BaseLayout
+    title="OpenDive — Real-Time Hybrid Visual Perception Stream & Gemini Live Duplex 1 SDK"
+    description="Zero-dependency hybrid visual perception stream, 0-LLM instant lane, pixel privacy masking, SafetyGate v2.1, MCP server, and Gemini Live 1 / Duplex 1 adapter."
+    locale="en"
+    canonicalPath="/"
+>
+    <LandingPage client:load locale="en" currentPath="/" searchIndex={searchIndex} />
+</BaseLayout>

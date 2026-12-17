@@ -1,0 +1,33 @@
+{
+  "name": "@opendive/website",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Official Linear-style bilingual website, docs center, and Gemini Live 1 / Duplex 1 Web Studio for OpenDive (@opendive/stream)",
+  "scripts": {
+    "dev": "node scripts/sync-content.mjs && astro dev",
+    "build": "node scripts/sync-content.mjs && astro build",
+    "preview": "astro preview",
+    "sync": "node scripts/sync-content.mjs"
+  },
+  "dependencies": {
+    "@astrojs/react": "^4.2.1",
+    "@opendive/stream": "file:..",
+    "@tailwindcss/typography": "^0.5.16",
+    "@tailwindcss/vite": "^4.0.9",
+    "astro": "^5.4.0",
+    "framer-motion": "^12.4.7",
+    "lucide-react": "^0.475.0",
+    "marked": "^15.0.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "shiki": "^3.0.0",
+    "tailwindcss": "^4.0.9"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "typescript": "^5.8.2"
+  }
+}

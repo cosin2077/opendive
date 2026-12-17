@@ -93,6 +93,8 @@
   "scripts": {
     "dev": "pnpm run studio",
     "studio": "pnpm run build && node examples/studio/server.mjs",
+    "website:dev": "pnpm run build && pnpm --dir website dev",
+    "website:build": "pnpm run build && pnpm --dir website build",
     "mcp": "pnpm run build && node mcp/stdio.mjs",
     "example": "pnpm run build && node examples/01-stream-diff-and-roi.mjs",
     "example:diff": "pnpm run build && node examples/01-stream-diff-and-roi.mjs",

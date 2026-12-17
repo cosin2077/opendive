@@ -8,5 +8,9 @@ board-*/
 runs-*/
 screenshots/
 test/audio.html
+website/.astro/
+website/.wrangler/
+website/dist/
+website/public/llms.txt
 bench/
 .wrangler/
