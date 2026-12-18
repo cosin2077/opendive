@@ -59,6 +59,7 @@ import { sceneTools, type SceneStepTiming } from "./scene-tools";
 import { getDemoScript } from "./demo-scripts";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
+    atomicToolToStroke,
     computeStrokesBounds,
     listStrokeGroups,
     shapeSpecToStroke,
@@ -761,6 +762,83 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     // --- Execute Live AI Tools on Stage (with smart collision avoidance & deduplication!) ---
     const executeStudioTool = useCallback(
         (name: string, args: Record<string, unknown>): Record<string, unknown> => {
+            if (name === "draw_point" || name === "draw_line" || name === "draw_curve" || name === "draw_arc") {
+                const st = atomicToolToStroke(name, args);
+                if (!st) {
+                    return { error: `Invalid arguments for ${name}. Provide 0..1000 coordinates.` };
+                }
+                const grp = st.group ?? "drawing";
+                sketchAnimatorRef.current?.enqueue([st], 90);
+                streamRef.current?.markActive();
+                streamRef.current?.requestKeyframe();
+                const allGroups = [...new Set([...listStrokeGroups(strokesRef.current), grp])];
+                setSketchGroups(allGroups);
+                const labelMap: Record<string, [string, string]> = {
+                    draw_point: ["画点", "Point"],
+                    draw_line: ["画直线", "Line"],
+                    draw_curve: ["画曲线", "Curve"],
+                    draw_arc: ["画圆/弧", "Arc"],
+                };
+                const [zhLbl, enLbl] = labelMap[name]!;
+                const summary = isZh ? `${zhLbl}（${grp}）` : `${enLbl} (${grp})`;
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", `${name}(group="${grp}")`);
+                return { ok: true, group: grp, groups: allGroups };
+            }
+            if (name === "erase") {
+                const mode = String(args.mode ?? "clear").toLowerCase();
+                if (mode === "group") return executeStudioTool("erase_group", args);
+                if (mode === "region") return executeStudioTool("erase_region", args);
+                if (mode === "undo") return executeStudioTool("undo_strokes", args);
+                return executeStudioTool("clear_canvas", args);
+            }
+            if (name === "annotate") {
+                const kind = String(args.kind ?? "text").toLowerCase();
+                if (kind === "highlight") {
+                    return executeStudioTool("highlight_region", {
+                        x: args.x,
+                        y: args.y,
+                        width: args.width ?? 220,
+                        height: args.height ?? 160,
+                        label: args.text,
+                    });
+                }
+                if (kind === "note") {
+                    return executeStudioTool("add_sticky_note", {
+                        x: args.x,
+                        y: args.y,
+                        text: args.text,
+                        color: args.color,
+                    });
+                }
+                const st = shapeSpecToStroke(
+                    {
+                        kind: "text",
+                        x: Number(args.x ?? 500),
+                        y: Number(args.y ?? 100),
+                        text: String(args.text ?? ""),
+                        color: typeof args.color === "string" ? args.color : "#4f46e5",
+                        fontSize: 18,
+                    },
+                    typeof args.group === "string" ? args.group : "label",
+                );
+                if (!st) return { error: "Missing text content" };
+                sketchAnimatorRef.current?.enqueue([st], 90);
+                streamRef.current?.markActive();
+                streamRef.current?.requestKeyframe();
+                const allGroups = [...new Set([...listStrokeGroups(strokesRef.current), st.group ?? "label"])];
+                setSketchGroups(allGroups);
+                const summary = isZh ? `画布写字：「${st.label}」` : `Wrote "${st.label}"`;
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", `annotate(text="${st.label}")`);
+                return { ok: true, groups: allGroups };
+            }
             if (name === "draw_batch" || name === "draw_shape") {
                 const rawGroup = typeof args.group === "string" && args.group.trim() ? args.group.trim().toLowerCase() : "drawing";
                 const rawItems: SketchShapeSpec[] =
@@ -813,6 +891,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 const groupsLeft = listStrokeGroups(remaining);
                 setSketchGroups(groupsLeft);
                 streamRef.current?.markActive();
+                streamRef.current?.requestKeyframe();
                 const summary =
                     removed > 0
                         ? isZh
@@ -851,6 +930,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 const groupsLeft = listStrokeGroups(strokesRef.current);
                 setSketchGroups(groupsLeft);
                 streamRef.current?.markActive();
+                streamRef.current?.requestKeyframe();
                 const summary = isZh
                     ? `已擦除指定区域（清除 ${removed} 笔）`
                     : `Erased region (${removed} strokes removed)`;
@@ -870,6 +950,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 const groupsLeft = listStrokeGroups(strokesRef.current);
                 setSketchGroups(groupsLeft);
                 streamRef.current?.markActive();
+                streamRef.current?.requestKeyframe();
                 const summary = isZh ? `已撤销最近 ${removed} 笔` : `Undid last ${removed} stroke(s)`;
                 setMessages((prev) => [
                     ...prev,
@@ -887,6 +968,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setAnnotationCount(0);
                 setSketchGroups([]);
                 streamRef.current?.markActive();
+                streamRef.current?.requestKeyframe();
                 const summary = isZh ? "已清空整个画布" : "Cleared the canvas";
                 setMessages((prev) => [
                     ...prev,
@@ -1566,7 +1648,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     systemInstruction: sysPrompt,
                     tools,
                     thinkingLevel: web ? "minimal" : "low",
-                    speechConfig: [{ voice, language: isDuplex ? "en-US" : isZh ? "zh-CN" : "en-US" }],
+                    speechConfig: [{ voice, language: isZh ? "zh-CN" : "en-US" }],
                     mintAuthToken: true,
                 });
                 if (connectSeqRef.current !== mySeq) return;

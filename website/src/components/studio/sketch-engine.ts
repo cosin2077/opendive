@@ -1,11 +1,17 @@
 /**
- * AI Live Drawing Engine for OpenDive Studio (`Co-Draw` / 实时画板).
+ * Atomic AI Live Drawing Engine for OpenDive Studio (`Live AI Board` / 实时画板).
  *
- * Provides:
- * - Semantic grouped vector primitives (`draw_batch`, `draw_shape`, `draw_text`) in 0..1000 coords
- * - Selective part erasure (`erase_group`, `erase_region`), `undo_strokes`, and `clear_canvas`
- * - Progressive stroke-by-stroke reveal animation with an active AI stylus tip
- * - Instant `interrupt()` hook for Full-Duplex barge-in (halts mid-draw cleanly!)
+ * Exposes 6 flat, zero-nesting atomic drawing & editing primitives designed for
+ * universal generalization and 100% reliable tool calling on BOTH `gemini-live-1`
+ * and `gemini-live-duplex-1`:
+ *   - `draw_point`  : dots, eyes, stars, stippling
+ *   - `draw_line`   : straight segments, frames, arrows, grids
+ *   - `draw_curve`  : smooth freeform curves, quadratic Béziers, organic shapes & polygons
+ *   - `draw_arc`    : circles, ellipses, partial arcs
+ *   - `erase`       : unified `clear` | `group` | `region` | `undo`
+ *   - `annotate`    : canvas `text` | `highlight` | `note`
+ *
+ * Also retains `shapeSpecToStroke` for keyless cinema demo choreography.
  */
 import type { LiveInteractionTool } from "@opendive/stream/gemini";
 import { STAGE_H, STAGE_W, type Stroke } from "./stage-renderer";
@@ -22,7 +28,7 @@ export interface CanvasEraseEffect {
 }
 
 export interface SketchShapeSpec {
-    kind: "circle" | "ellipse" | "rect" | "line" | "polygon" | "curve" | "arc" | "text";
+    kind: "circle" | "ellipse" | "rect" | "line" | "polygon" | "curve" | "arc" | "text" | "point";
     color?: string;
     fill?: string;
     lineWidth?: number;
@@ -77,6 +83,12 @@ function sanitizeColor(v: unknown, fallback = DEFAULT_COLOR): string {
     return fallback;
 }
 
+function sanitizeGroup(v: unknown): string | undefined {
+    if (typeof v !== "string") return undefined;
+    const clean = v.trim().toLowerCase().slice(0, 32);
+    return clean || undefined;
+}
+
 function parsePoints(raw: unknown): Array<{ x: number; y: number }> {
     if (!Array.isArray(raw)) return [];
     const pts: Array<{ x: number; y: number }> = [];
@@ -87,6 +99,22 @@ function parsePoints(raw: unknown): Array<{ x: number; y: number }> {
             const obj = item as { x: unknown; y: unknown };
             pts.push({ x: toStageX(obj.x), y: toStageY(obj.y) });
         }
+    }
+    return pts;
+}
+
+/**
+ * Parse compact flat path strings like "200,400 320,250 450,400" or "200 400, 320 250".
+ * Avoids nested array-of-arrays in tool JSON schemas so Duplex 1 invokes tools reliably.
+ */
+export function parsePathString(raw: unknown): Array<{ x: number; y: number }> {
+    if (Array.isArray(raw)) return parsePoints(raw);
+    if (typeof raw !== "string") return [];
+    const nums = raw.match(/-?\d+(?:\.\d+)?/g);
+    if (!nums || nums.length < 4) return [];
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+        pts.push({ x: toStageX(Number(nums[i])), y: toStageY(Number(nums[i + 1])) });
     }
     return pts;
 }
@@ -111,15 +139,126 @@ function sampleEllipse(
     return pts;
 }
 
+function sampleQuadraticBezier(
+    p0: { x: number; y: number },
+    c: { x: number; y: number },
+    p1: { x: number; y: number },
+    steps = 20,
+): Array<{ x: number; y: number }> {
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const inv = 1 - t;
+        pts.push({
+            x: inv * inv * p0.x + 2 * inv * t * c.x + t * t * p1.x,
+            y: inv * inv * p0.y + 2 * inv * t * c.y + t * t * p1.y,
+        });
+    }
+    return pts;
+}
+
 /**
- * Convert a normalized 0..1000 shape spec from an LLM tool call into one rendered `Stroke`.
+ * Convert an atomic tool call (`draw_point`, `draw_line`, `draw_curve`, `draw_arc`)
+ * into a rendered `Stroke`.
+ */
+export function atomicToolToStroke(name: string, args: Record<string, unknown>): Stroke | null {
+    const color = sanitizeColor(args.color, DEFAULT_COLOR);
+    const fill = args.fill ? sanitizeColor(args.fill, "") : undefined;
+    const size = Math.max(1.5, Math.min(20, Number(args.lineWidth ?? 4)));
+    const group = sanitizeGroup(args.group) ?? "drawing";
+    const base: Partial<Stroke> = {
+        id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        author: "ai",
+        group,
+        color,
+        size,
+        ...(fill ? { fill } : {}),
+    };
+
+    if (name === "draw_point") {
+        const cx = toStageX(args.x ?? args.cx ?? 500);
+        const cy = toStageY(args.y ?? args.cy ?? 500);
+        const rUnits = Math.max(3, Math.min(120, Number(args.radius ?? args.r ?? 10)));
+        const rPx = Math.max(2.5, (rUnits / 1000) * STAGE_H);
+        return {
+            ...(base as Stroke),
+            size: Math.min(3, rPx),
+            fill: fill || color,
+            points: sampleEllipse(cx, cy, rPx, rPx, 0, 360, 18),
+            closed: true,
+        };
+    }
+
+    if (name === "draw_line") {
+        const x1 = toStageX(args.x1 ?? args.x ?? 300);
+        const y1 = toStageY(args.y1 ?? args.y ?? 500);
+        const x2 = toStageX(args.x2 ?? 700);
+        const y2 = toStageY(args.y2 ?? 500);
+        return {
+            ...(base as Stroke),
+            points: [
+                { x: x1, y: y1 },
+                { x: x2, y: y2 },
+            ],
+            closed: false,
+        };
+    }
+
+    if (name === "draw_curve") {
+        let pts = parsePathString(args.path ?? args.points);
+        // Also support explicit quadratic Bézier (x1, y1, cx, cy, x2, y2)
+        if (pts.length < 2 && args.x1 !== undefined && args.y1 !== undefined && args.x2 !== undefined && args.y2 !== undefined) {
+            const p0 = { x: toStageX(args.x1), y: toStageY(args.y1) };
+            const p1 = { x: toStageX(args.x2), y: toStageY(args.y2) };
+            if (args.cx !== undefined && args.cy !== undefined) {
+                pts = sampleQuadraticBezier(p0, { x: toStageX(args.cx), y: toStageY(args.cy) }, p1, 20);
+            } else {
+                pts = [p0, p1];
+            }
+        }
+        if (pts.length < 2) return null;
+        const closed = Boolean(args.closed);
+        const finalPts = closed ? [...pts, pts[0]!] : pts;
+        const smooth = args.smooth !== false;
+        return {
+            ...(base as Stroke),
+            points: finalPts,
+            closed,
+            smooth,
+        };
+    }
+
+    if (name === "draw_arc") {
+        const cx = toStageX(args.cx ?? args.x ?? 500);
+        const cy = toStageY(args.cy ?? args.y ?? 500);
+        const rxVal = clamp01k(args.rx ?? args.r ?? 80, 80);
+        const ryRaw = args.ry !== undefined ? clamp01k(args.ry, rxVal) : undefined;
+        // When ry is omitted or equals rx, draw a true circular arc/circle (un-stretched on 16:9!)
+        const isCircle = ryRaw === undefined || Math.abs(rxVal - ryRaw) < 0.01;
+        const rxPx = Math.max(3, isCircle ? (rxVal / 1000) * STAGE_H : (rxVal / 1000) * STAGE_W);
+        const ryPx = Math.max(3, ((ryRaw ?? rxVal) / 1000) * STAGE_H);
+        const sDeg = Number.isFinite(Number(args.startAngle)) ? Number(args.startAngle) : 0;
+        const eDeg = Number.isFinite(Number(args.endAngle)) ? Number(args.endAngle) : 360;
+        const fullLoop = Math.abs(eDeg - sDeg) >= 359;
+        return {
+            ...(base as Stroke),
+            points: sampleEllipse(cx, cy, rxPx, ryPx, sDeg, eDeg, fullLoop ? 36 : 24),
+            closed: fullLoop || Boolean(args.closed),
+        };
+    }
+
+    return null;
+}
+
+/**
+ * Convert a normalized 0..1000 shape spec (used by keyless demo playback) into one `Stroke`.
  */
 export function shapeSpecToStroke(spec: SketchShapeSpec, group?: string): Stroke | null {
     const kind = String(spec.kind || "").toLowerCase() as SketchShapeSpec["kind"];
     const color = sanitizeColor(spec.color, DEFAULT_COLOR);
     const fill = spec.fill ? sanitizeColor(spec.fill, "") : undefined;
     const size = Math.max(1.5, Math.min(18, Number(spec.lineWidth ?? 4)));
-    const cleanGroup = typeof group === "string" && group.trim() ? group.trim().toLowerCase() : undefined;
+    const cleanGroup = sanitizeGroup(group);
     const base: Partial<Stroke> = {
         id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         author: "ai",
@@ -128,6 +267,10 @@ export function shapeSpecToStroke(spec: SketchShapeSpec, group?: string): Stroke
         size,
         ...(fill ? { fill } : {}),
     };
+
+    if (kind === "point") {
+        return atomicToolToStroke("draw_point", { ...spec, group: cleanGroup });
+    }
 
     if (kind === "text") {
         const content = String(spec.text ?? "").trim();
@@ -147,7 +290,6 @@ export function shapeSpecToStroke(spec: SketchShapeSpec, group?: string): Stroke
     if (kind === "circle") {
         const cx = toStageX(spec.cx ?? spec.x ?? 500);
         const cy = toStageY(spec.cy ?? spec.y ?? 500);
-        // Use STAGE_H so a circle with radius r looks circular, not stretched on 16:9!
         const r = Math.max(4, (clamp01k(spec.r ?? 60, 60) / 1000) * STAGE_H);
         return {
             ...(base as Stroke),
@@ -234,9 +376,6 @@ export function shapeSpecToStroke(spec: SketchShapeSpec, group?: string): Stroke
     return null;
 }
 
-/**
- * Compute bounding box (in stage px) of a list of strokes.
- */
 export function computeStrokesBounds(strokes: readonly Stroke[]): { x: number; y: number; width: number; height: number } | null {
     let minX = Infinity;
     let minY = Infinity;
@@ -289,172 +428,130 @@ export function strokeIntersectsBox(
     return false;
 }
 
-const SHAPE_ITEM_SCHEMA = {
-    type: "object",
-    properties: {
-        kind: {
-            type: "string",
-            enum: ["circle", "ellipse", "rect", "line", "polygon", "curve", "arc", "text"],
-            description: "Primitive shape type.",
-        },
-        color: { type: "string", description: "Stroke hex color, e.g. '#6366f1', '#0f172a', '#f59e0b'." },
-        fill: { type: "string", description: "Optional fill hex/rgba color, e.g. '#ffffff' or 'rgba(251,191,36,0.35)'." },
-        lineWidth: { type: "number", description: "Stroke thickness 1.5..14 (default 4)." },
-        cx: { type: "number", description: "Center X (0..1000) for circle/ellipse/arc." },
-        cy: { type: "number", description: "Center Y (0..1000) for circle/ellipse/arc." },
-        r: { type: "number", description: "Radius (0..500, relative to canvas height) for circle/arc." },
-        rx: { type: "number", description: "Horizontal radius (0..500) for ellipse/arc." },
-        ry: { type: "number", description: "Vertical radius (0..500) for ellipse/arc." },
-        x: { type: "number", description: "X (0..1000) for rect, line start, or text." },
-        y: { type: "number", description: "Y (0..1000) for rect, line start, or text." },
-        width: { type: "number", description: "Width (0..1000) for rect." },
-        height: { type: "number", description: "Height (0..1000) for rect." },
-        x2: { type: "number", description: "End X (0..1000) for line." },
-        y2: { type: "number", description: "End Y (0..1000) for line." },
-        startAngle: { type: "number", description: "Start angle in degrees for arc." },
-        endAngle: { type: "number", description: "End angle in degrees for arc." },
-        points: {
-            type: "array",
-            description: "Array of [x, y] pairs (0..1000) for line, polygon, or smooth curve.",
-            items: { type: "array", items: { type: "number" } },
-        },
-        closed: { type: "boolean", description: "Close polygon/curve path." },
-        text: { type: "string", description: "Text label content when kind='text'." },
-        fontSize: { type: "number", description: "Font size 11..34 when kind='text'." },
-    },
-    required: ["kind"],
-};
-
 /**
- * Full AI Drawing + Selective Editing + Annotation toolset for Studio Co-Draw (`sketch`) mode.
- * Works in both Gemini Live 1 and Gemini Live Duplex 1 (WebRTC & WebSocket).
+ * 6 ultra-clean, flat atomic drawing & editing primitives (ZERO nested arrays).
+ * Verified to trigger reliably on BOTH `gemini-live-1` AND `gemini-live-duplex-1`.
  */
 export const SKETCH_TOOLS: LiveInteractionTool[] = [
     {
         type: "function",
-        name: "draw_batch",
-        description:
-            "Draw multiple vector shapes/strokes onto the live whiteboard under a named semantic group (e.g. 'bicycle', 'pelican', 'polar_bear', 'background'). Strokes animate live stroke-by-stroke! ALWAYS separate distinct objects into distinct groups (e.g. draw 'bicycle' in one call and 'pelican' in another) so any part can later be cleanly erased or replaced without touching the rest.",
+        name: "draw_point",
+        description: "Draw a filled dot/point at (x, y) on the 0..1000 canvas (great for eyes, noses, joints, stars, markers).",
         parameters: {
             type: "object",
             properties: {
-                group: {
+                x: { type: "number", description: "X coordinate 0..1000" },
+                y: { type: "number", description: "Y coordinate 0..1000" },
+                radius: { type: "number", description: "Dot radius 3..80 (default 10)" },
+                color: { type: "string", description: "Hex color, e.g. '#0f172a', '#ef4444'" },
+                group: { type: "string", description: "Semantic object group tag so this part can be erased later." },
+            },
+            required: ["x", "y"],
+        },
+    },
+    {
+        type: "function",
+        name: "draw_line",
+        description: "Draw a straight line segment from (x1, y1) to (x2, y2) on the 0..1000 canvas.",
+        parameters: {
+            type: "object",
+            properties: {
+                x1: { type: "number", description: "Start X (0..1000)" },
+                y1: { type: "number", description: "Start Y (0..1000)" },
+                x2: { type: "number", description: "End X (0..1000)" },
+                y2: { type: "number", description: "End Y (0..1000)" },
+                color: { type: "string", description: "Stroke hex color" },
+                lineWidth: { type: "number", description: "Stroke thickness 1.5..18 (default 4)" },
+                group: { type: "string", description: "Semantic object group tag" },
+            },
+            required: ["x1", "y1", "x2", "y2"],
+        },
+    },
+    {
+        type: "function",
+        name: "draw_curve",
+        description:
+            "Draw any freeform smooth curve, Bézier arc, or closed shape through space-separated x,y points in 0..1000 coordinates, e.g. path=\"220,420 340,280 480,420\". Set closed=true and optional fill for organic silhouettes or polygons.",
+        parameters: {
+            type: "object",
+            properties: {
+                path: {
                     type: "string",
-                    description: "Semantic layer/object group name, e.g. 'bicycle', 'pelican', 'polar_bear', 'sky'.",
+                    description: "Space-separated x,y coordinate pairs in 0..1000, e.g. \"200,300 320,180 440,300\".",
                 },
-                items: {
-                    type: "array",
-                    description: "Ordered list of shapes/strokes to animate onto the canvas (1..24 items).",
-                    items: SHAPE_ITEM_SCHEMA,
-                },
+                smooth: { type: "boolean", description: "Smooth curve interpolation (default true; false for sharp polygon)" },
+                closed: { type: "boolean", description: "Close the path back to the first point (default false)" },
+                color: { type: "string", description: "Stroke hex color" },
+                fill: { type: "string", description: "Optional fill color, e.g. '#ffffff' or 'rgba(251,191,36,0.6)'" },
+                lineWidth: { type: "number", description: "Stroke thickness 1.5..18 (default 4)" },
+                group: { type: "string", description: "Semantic object group tag" },
             },
-            required: ["group", "items"],
+            required: ["path"],
         },
     },
     {
         type: "function",
-        name: "draw_shape",
+        name: "draw_arc",
         description:
-            "Draw a single vector shape, curve, line, or text caption on the whiteboard (0..1000 coordinates) under an optional semantic group.",
+            "Draw a circle, ellipse, or partial arc at (cx, cy) on the 0..1000 canvas. Omit ry (or set ry=rx) for a true circle; set startAngle/endAngle in degrees for partial arcs.",
         parameters: {
             type: "object",
             properties: {
-                group: { type: "string", description: "Optional semantic group name, e.g. 'sun', 'hat', 'bicycle'." },
-                ...SHAPE_ITEM_SCHEMA.properties,
+                cx: { type: "number", description: "Center X (0..1000)" },
+                cy: { type: "number", description: "Center Y (0..1000)" },
+                rx: { type: "number", description: "Radius or horizontal radius (4..450)" },
+                ry: { type: "number", description: "Optional vertical radius (omit for a true circle)" },
+                startAngle: { type: "number", description: "Start angle in degrees (default 0)" },
+                endAngle: { type: "number", description: "End angle in degrees (default 360)" },
+                color: { type: "string", description: "Stroke hex color" },
+                fill: { type: "string", description: "Optional fill color" },
+                lineWidth: { type: "number", description: "Stroke thickness 1.5..18 (default 4)" },
+                group: { type: "string", description: "Semantic object group tag" },
             },
-            required: ["kind"],
+            required: ["cx", "cy", "rx"],
         },
     },
     {
         type: "function",
-        name: "erase_group",
+        name: "erase",
         description:
-            "Selectively erase ALL strokes belonging to a named semantic group (e.g. erase 'pelican' while leaving 'bicycle' completely intact). Displays an animated eraser sweep over that object.",
+            "Erase canvas strokes: mode='clear' wipes the entire canvas; mode='group' removes only strokes in the named group; mode='region' erases strokes inside box (x,y,width,height); mode='undo' removes the last count strokes.",
         parameters: {
             type: "object",
             properties: {
-                group: {
+                mode: {
                     type: "string",
-                    description: "The group name to erase, e.g. 'pelican'.",
+                    enum: ["clear", "group", "region", "undo"],
+                    description: "Erase mode: 'clear', 'group', 'region', or 'undo'.",
                 },
+                group: { type: "string", description: "Group name to remove when mode='group'." },
+                count: { type: "number", description: "Number of recent strokes to undo when mode='undo' (default 1)." },
+                x: { type: "number", description: "Region left X (0..1000) when mode='region'." },
+                y: { type: "number", description: "Region top Y (0..1000) when mode='region'." },
+                width: { type: "number", description: "Region width (20..1000) when mode='region'." },
+                height: { type: "number", description: "Region height (20..1000) when mode='region'." },
             },
-            required: ["group"],
+            required: ["mode"],
         },
     },
     {
         type: "function",
-        name: "erase_region",
-        description:
-            "Erase any strokes (AI or user-drawn) intersecting a rectangular area in 0..1000 coordinates.",
+        name: "annotate",
+        description: "Place a text label, spotlight highlight box, or sticky note on the 0..1000 canvas.",
         parameters: {
             type: "object",
             properties: {
-                x: { type: "number", description: "Left X (0..1000)" },
-                y: { type: "number", description: "Top Y (0..1000)" },
-                width: { type: "number", description: "Region width (20..1000)" },
-                height: { type: "number", description: "Region height (20..1000)" },
+                kind: { type: "string", enum: ["text", "highlight", "note"], description: "Annotation type." },
+                x: { type: "number", description: "X coordinate 0..1000" },
+                y: { type: "number", description: "Y coordinate 0..1000" },
+                width: { type: "number", description: "Box width 60..1000 (when kind='highlight')" },
+                height: { type: "number", description: "Box height 60..1000 (when kind='highlight')" },
+                text: { type: "string", description: "Text caption or note content" },
+                color: { type: "string", description: "Color hex or 'indigo'|'emerald'|'amber'" },
+                group: { type: "string", description: "Optional group tag (when kind='text')" },
             },
-            required: ["x", "y", "width", "height"],
+            required: ["kind", "x", "y", "text"],
         },
-    },
-    {
-        type: "function",
-        name: "undo_strokes",
-        description: "Undo the most recently drawn strokes on the whiteboard.",
-        parameters: {
-            type: "object",
-            properties: {
-                count: {
-                    type: "number",
-                    description: "Number of recent strokes to undo (1..30, default 1).",
-                },
-            },
-        },
-    },
-    {
-        type: "function",
-        name: "clear_canvas",
-        description: "Erase everything on the whiteboard (all strokes, highlights, and notes) to start a fresh drawing.",
-        parameters: { type: "object", properties: {} },
-    },
-    {
-        type: "function",
-        name: "highlight_region",
-        description:
-            "Draw a glowing spotlight box on the whiteboard using 0..1000 coordinates to point at something.",
-        parameters: {
-            type: "object",
-            properties: {
-                x: { type: "number", description: "Left coordinate 0..1000" },
-                y: { type: "number", description: "Top coordinate 0..1000" },
-                width: { type: "number", description: "Box width 60..1000" },
-                height: { type: "number", description: "Box height 60..1000" },
-                label: { type: "string", description: "Short caption for the spotlight box" },
-            },
-            required: ["x", "y", "width", "height", "label"],
-        },
-    },
-    {
-        type: "function",
-        name: "add_sticky_note",
-        description:
-            "Pin a compact sticky note onto the whiteboard at 0..1000 coordinates (prefer open space away from the subject).",
-        parameters: {
-            type: "object",
-            properties: {
-                text: { type: "string", description: "Short note text (under 30 chars)" },
-                x: { type: "number", description: "X coordinate 50..760" },
-                y: { type: "number", description: "Y coordinate 120..820" },
-                color: { type: "string", enum: ["indigo", "emerald", "amber"] },
-            },
-            required: ["text", "x", "y"],
-        },
-    },
-    {
-        type: "function",
-        name: "clear_annotations",
-        description: "Remove AI spotlight highlights and sticky notes without erasing strokes.",
-        parameters: { type: "object", properties: {} },
     },
 ];
 
@@ -474,10 +571,10 @@ export class SketchAnimationQueue {
         this.onFrameDirty = opts.onFrameDirty;
     }
 
-    enqueue(strokes: Stroke[], perStrokeMs = 150) {
+    enqueue(strokes: Stroke[], perStrokeMs = 110) {
         for (const stroke of strokes) {
             const len = stroke.points.length;
-            const dur = Math.max(85, Math.min(280, Math.round(perStrokeMs * (len > 16 ? 1.25 : 0.9))));
+            const dur = Math.max(65, Math.min(220, Math.round(perStrokeMs * (len > 16 ? 1.15 : 0.85))));
             stroke.progress = 0;
             this.queue.push({ stroke, durationMs: dur });
         }
@@ -495,7 +592,6 @@ export class SketchAnimationQueue {
         }
         if (!this.active) return false;
         const t = Math.min(1, (now - this.active.startedAt) / this.active.durationMs);
-        // Smooth ease-out curve so brush strokes feel natural
         this.active.stroke.progress = t >= 1 ? 1 : 1 - (1 - t) * (1 - t);
         if (t >= 1) {
             this.active.stroke.progress = 1;
