@@ -412,18 +412,125 @@ export function listStrokeGroups(strokes: readonly Stroke[]): string[] {
     return [...set];
 }
 
+export interface CanvasGroupSummary {
+    group: string;
+    strokes: number;
+    /** Normalized 0..1000 bounding box of this group on the canvas. */
+    bbox: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * Summarize every active semantic group on the canvas with its exact 0..1000 bounding box.
+ * Returned in tool results so Gemini always knows exact group names and coordinates.
+ */
+export function summarizeCanvasGroups(strokes: readonly Stroke[]): CanvasGroupSummary[] {
+    const buckets = new Map<string, Stroke[]>();
+    for (const s of strokes) {
+        const key = (s.group || (s.author === "user" ? "user" : "drawing")).toLowerCase();
+        const arr = buckets.get(key);
+        if (arr) arr.push(s);
+        else buckets.set(key, [s]);
+    }
+    const out: CanvasGroupSummary[] = [];
+    for (const [group, items] of buckets) {
+        const b = computeStrokesBounds(items);
+        if (!b) continue;
+        out.push({
+            group,
+            strokes: items.length,
+            bbox: {
+                x: Math.round((b.x / STAGE_W) * 1000),
+                y: Math.round((b.y / STAGE_H) * 1000),
+                width: Math.round((b.width / STAGE_W) * 1000),
+                height: Math.round((b.height / STAGE_H) * 1000),
+            },
+        });
+    }
+    return out;
+}
+
+/**
+ * Resolve a requested group name against existing groups (exact match first, then unique partial match).
+ */
+export function resolveStrokeGroupName(strokes: readonly Stroke[], requested: string): string | null {
+    const needle = requested.trim().toLowerCase();
+    if (!needle) return null;
+    const groups = listStrokeGroups(strokes);
+    if (groups.includes(needle)) return needle;
+    const partial = groups.filter((g) => g.includes(needle) || needle.includes(g));
+    if (partial.length === 1) return partial[0]!;
+    return null;
+}
+
+function segmentIntersectsBox(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+): boolean {
+    // Liang-Barsky segment vs AABB intersection
+    let t0 = 0;
+    let t1 = 1;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const checks: Array<[number, number]> = [
+        [-dx, x1 - minX],
+        [dx, maxX - x1],
+        [-dy, y1 - minY],
+        [dy, maxY - y1],
+    ];
+    for (const [p, q] of checks) {
+        if (Math.abs(p) < 1e-9) {
+            if (q < 0) return false;
+        } else {
+            const r = q / p;
+            if (p < 0) {
+                if (r > t1) return false;
+                if (r > t0) t0 = r;
+            } else {
+                if (r < t0) return false;
+                if (r < t1) t1 = r;
+            }
+        }
+    }
+    return t0 <= t1;
+}
+
 export function strokeIntersectsBox(
     stroke: Stroke,
     box: { x: number; y: number; width: number; height: number },
 ): boolean {
-    const x2 = box.x + box.width;
-    const y2 = box.y + box.height;
-    for (const p of stroke.points) {
-        if (p.x >= box.x && p.x <= x2 && p.y >= box.y && p.y <= y2) return true;
+    const pad = Math.max(4, (stroke.size || 4) / 2);
+    const minX = box.x - pad;
+    const minY = box.y - pad;
+    const maxX = box.x + box.width + pad;
+    const maxY = box.y + box.height + pad;
+
+    const pts = stroke.points;
+    if (pts.length === 1) {
+        const p = pts[0]!;
+        if (p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY) return true;
+    } else if (pts.length >= 2) {
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i]!;
+            const b = pts[i + 1]!;
+            if (segmentIntersectsBox(a.x, a.y, b.x, b.y, minX, minY, maxX, maxY)) return true;
+        }
+        // Also catch a box completely inside a filled closed shape
+        if (stroke.closed && stroke.fill) {
+            const sb = computeStrokesBounds([stroke]);
+            if (sb && sb.x <= maxX && sb.x + sb.width >= minX && sb.y <= maxY && sb.y + sb.height >= minY) {
+                return true;
+            }
+        }
     }
     if (stroke.labelPos) {
         const p = stroke.labelPos;
-        if (p.x >= box.x && p.x <= x2 && p.y >= box.y && p.y <= y2) return true;
+        if (p.x + 36 >= minX && p.x - 36 <= maxX && p.y + 12 >= minY && p.y - 12 <= maxY) return true;
     }
     return false;
 }
@@ -493,14 +600,14 @@ export const SKETCH_TOOLS: LiveInteractionTool[] = [
         type: "function",
         name: "draw_arc",
         description:
-            "Draw a circle, ellipse, or partial arc at (cx, cy) on the 0..1000 canvas. Omit ry (or set ry=rx) for a true circle; set startAngle/endAngle in degrees for partial arcs.",
+            "Draw a circle, ellipse, or partial arc at (cx, cy) on the 16:9 0..1000 canvas. IMPORTANT: omit ry to draw a true un-stretched circle (radius rx relative to height); pass ry ONLY when you want an ellipse.",
         parameters: {
             type: "object",
             properties: {
                 cx: { type: "number", description: "Center X (0..1000)" },
                 cy: { type: "number", description: "Center Y (0..1000)" },
-                rx: { type: "number", description: "Radius or horizontal radius (4..450)" },
-                ry: { type: "number", description: "Optional vertical radius (omit for a true circle)" },
+                rx: { type: "number", description: "Circle radius (when ry omitted) or horizontal radius (4..450)" },
+                ry: { type: "number", description: "Optional vertical radius — OMIT for a true circle!" },
                 startAngle: { type: "number", description: "Start angle in degrees (default 0)" },
                 endAngle: { type: "number", description: "End angle in degrees (default 360)" },
                 color: { type: "string", description: "Stroke hex color" },

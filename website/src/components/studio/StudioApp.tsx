@@ -62,10 +62,12 @@ import {
     atomicToolToStroke,
     computeStrokesBounds,
     listStrokeGroups,
+    resolveStrokeGroupName,
     shapeSpecToStroke,
     SKETCH_TOOLS,
     SketchAnimationQueue,
     strokeIntersectsBox,
+    summarizeCanvasGroups,
     type CanvasEraseEffect,
     type SketchShapeSpec,
 } from "./sketch-engine";
@@ -603,9 +605,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     stageModeRef.current === "dashboard" || isDarkThemeRef.current || mediaActiveRef.current !== null;
 
                 const outCtx = outboundCanvasRef.current?.getContext("2d", { willReadFrequently: true });
+                const sendRulerToModel = overlayGridRef.current || stageModeRef.current === "sketch";
                 if (outCtx) {
                     outCtx.putImageData(imgData, 0, 0);
-                    if (overlayGridRef.current) {
+                    if (sendRulerToModel) {
                         drawCoordinateRuler(outCtx, {
                             isDarkSurface,
                             maskEnabled: effectiveMaskRef.current,
@@ -619,7 +622,14 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
                 const dispCtx = displayCanvasRef.current?.getContext("2d");
                 if (dispCtx) {
-                    dispCtx.putImageData(lastOutboundImgRef.current ?? imgData, 0, 0);
+                    dispCtx.putImageData(imgData, 0, 0);
+                    if (overlayGridRef.current) {
+                        drawCoordinateRuler(dispCtx, {
+                            isDarkSurface,
+                            maskEnabled: effectiveMaskRef.current,
+                            maskRect: maskRectRef.current,
+                        });
+                    }
                     drawHudOverlays(dispCtx, {
                         locale,
                         maskEnabled: effectiveMaskRef.current,
@@ -771,6 +781,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 sketchAnimatorRef.current?.enqueue([st], 90);
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
+                const previewStrokes = [...strokesRef.current, st];
                 const allGroups = [...new Set([...listStrokeGroups(strokesRef.current), grp])];
                 setSketchGroups(allGroups);
                 const labelMap: Record<string, [string, string]> = {
@@ -786,7 +797,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
                 pushLog("TOOL", "tool", `${name}(group="${grp}")`);
-                return { ok: true, group: grp, groups: allGroups };
+                return { ok: true, group: grp, canvasGroups: summarizeCanvasGroups(previewStrokes) };
             }
             if (name === "erase") {
                 const mode = String(args.mode ?? "clear").toLowerCase();
@@ -868,44 +879,71 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 return { ok: true, group: rawGroup, drawn: built.length, groups: allGroups };
             }
             if (name === "erase_group") {
-                const targetGroup = String(args.group ?? "").trim().toLowerCase();
-                if (!targetGroup) return { error: "Missing group name to erase" };
+                const rawGroup = String(args.group ?? "").trim().toLowerCase();
+                if (!rawGroup) return { error: "Missing group name to erase", canvasGroups: summarizeCanvasGroups(strokesRef.current) };
                 sketchAnimatorRef.current?.interrupt();
-                const matching = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() === targetGroup);
+                const resolvedGroup = resolveStrokeGroupName(strokesRef.current, rawGroup);
+                if (!resolvedGroup) {
+                    const currentGroups = summarizeCanvasGroups(strokesRef.current);
+                    const available = currentGroups.map((g) => g.group).join(", ") || "none";
+                    const summary = isZh
+                        ? `未找到「${rawGroup}」分组（当前可用：${available}）`
+                        : `Group "${rawGroup}" not found (available: ${available})`;
+                    setMessages((prev) => [
+                        ...prev,
+                        { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                    ]);
+                    pushLog("TOOL", "warn", `erase_group("${rawGroup}") -> not found; available=[${available}]`);
+                    return {
+                        ok: false,
+                        error: `Group "${rawGroup}" not found on canvas. Call erase(mode="group") with an exact group name from canvasGroups, or use erase(mode="region") with coordinates from canvasGroups / the 0..1000 ruler.`,
+                        canvasGroups: currentGroups,
+                    };
+                }
+                const matching = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() === resolvedGroup);
                 const bounds = computeStrokesBounds(matching);
+                const erasedBbox = bounds
+                    ? {
+                          x: Math.round((bounds.x / STAGE_W) * 1000),
+                          y: Math.round((bounds.y / STAGE_H) * 1000),
+                          width: Math.round((bounds.width / STAGE_W) * 1000),
+                          height: Math.round((bounds.height / STAGE_H) * 1000),
+                      }
+                    : undefined;
                 if (bounds) {
                     eraseEffectsRef.current = [
                         ...eraseEffectsRef.current.slice(-2),
                         {
                             id: `erase_${Date.now()}`,
                             ...bounds,
-                            label: targetGroup,
+                            label: resolvedGroup,
                             startedAt: performance.now(),
                             durationMs: 760,
                         },
                     ];
                 }
-                const remaining = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() !== targetGroup);
+                const remaining = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() !== resolvedGroup);
                 const removed = strokesRef.current.length - remaining.length;
                 strokesRef.current = remaining;
                 const groupsLeft = listStrokeGroups(remaining);
                 setSketchGroups(groupsLeft);
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
-                const summary =
-                    removed > 0
-                        ? isZh
-                            ? `已精准擦除「${targetGroup}」（移除 ${removed} 笔，保留其余图层）`
-                            : `Erased "${targetGroup}" (${removed} strokes removed; other layers kept)`
-                        : isZh
-                          ? `画布上未找到「${targetGroup}」分组`
-                          : `No strokes found in group "${targetGroup}"`;
+                const summary = isZh
+                    ? `已精准擦除「${resolvedGroup}」（移除 ${removed} 笔，保留其余图层）`
+                    : `Erased "${resolvedGroup}" (${removed} strokes removed; other layers kept)`;
                 setMessages((prev) => [
                     ...prev,
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
-                pushLog("TOOL", "tool", `erase_group("${targetGroup}") -> removed=${removed}`);
-                return { ok: true, group: targetGroup, removed, remainingGroups: groupsLeft };
+                pushLog("TOOL", "tool", `erase_group("${resolvedGroup}") -> removed=${removed}`);
+                return {
+                    ok: true,
+                    group: resolvedGroup,
+                    removed,
+                    erasedBbox,
+                    canvasGroups: summarizeCanvasGroups(remaining),
+                };
             }
             if (name === "erase_region") {
                 sketchAnimatorRef.current?.interrupt();
@@ -928,6 +966,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 strokesRef.current = strokesRef.current.filter((s) => !strokeIntersectsBox(s, box));
                 const removed = before - strokesRef.current.length;
                 const groupsLeft = listStrokeGroups(strokesRef.current);
+                const currentGroups = summarizeCanvasGroups(strokesRef.current);
                 setSketchGroups(groupsLeft);
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
@@ -939,7 +978,15 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
                 pushLog("TOOL", "tool", `erase_region() -> removed=${removed}`);
-                return { ok: true, removed, remainingGroups: groupsLeft };
+                if (removed === 0) {
+                    return {
+                        ok: false,
+                        removed: 0,
+                        error: "No strokes intersected that region. Use the visible 0..1000 ruler or canvasGroups bboxes to retry with accurate coordinates or erase(mode='group').",
+                        canvasGroups: currentGroups,
+                    };
+                }
+                return { ok: true, removed, canvasGroups: currentGroups };
             }
             if (name === "undo_strokes") {
                 sketchAnimatorRef.current?.interrupt();
@@ -1893,7 +1940,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             interactionId: session.interactionId,
                             model: targetModel,
                             authToken: session.authToken,
-                            overlayGrid: overlayGridRef.current,
+                            overlayGrid: overlayGridRef.current || targetMode === "sketch",
                             onAudioChunk: (b64) => playPcm24kBase64(b64),
                             onRawEvent: (msg) => {
                                 if (msg.event_type === "usage_update") {
