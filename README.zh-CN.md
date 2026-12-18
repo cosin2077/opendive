@@ -202,3 +202,9 @@ pnpm check
 | `pnpm website:dev` | 本地预览双语官网与 Live Studio |
 
 [架构与模块](docs/zh-CN/architecture.md) · [模型配置](docs/zh-CN/llm-configuration.md) · [MCP 指南](docs/zh-CN/mcp-guide.md) · [实测基准](docs/zh-CN/benchmarks.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [版本记录](CHANGELOG.md) · [MIT 许可](LICENSE)
+
+---
+
+## 致谢
+
+本项目的开发与推广思路受到了 [LINUX DO](https://linux.do/) 社区的启发，感谢佬友们的支持与反馈。
