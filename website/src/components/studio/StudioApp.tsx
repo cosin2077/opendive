@@ -59,9 +59,10 @@ import { sceneTools, type SceneStepTiming } from "./scene-tools";
 import { getDemoScript } from "./demo-scripts";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
-    atomicToolToStroke,
+    atomicStrokeToCanvas,
     computeStrokesBounds,
     listStrokeGroups,
+    parseSvgLayerToStrokes,
     resolveStrokeGroupName,
     shapeSpecToStroke,
     SKETCH_TOOLS,
@@ -605,7 +606,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     stageModeRef.current === "dashboard" || isDarkThemeRef.current || mediaActiveRef.current !== null;
 
                 const outCtx = outboundCanvasRef.current?.getContext("2d", { willReadFrequently: true });
-                const sendRulerToModel = overlayGridRef.current || stageModeRef.current === "sketch";
+                const isSketch = stageModeRef.current === "sketch";
+                const sendRulerToModel = overlayGridRef.current || isSketch;
                 if (outCtx) {
                     outCtx.putImageData(imgData, 0, 0);
                     if (sendRulerToModel) {
@@ -613,6 +615,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             isDarkSurface,
                             maskEnabled: effectiveMaskRef.current,
                             maskRect: maskRectRef.current,
+                            coordSpace: isSketch ? "px" : "0-1000",
                         });
                     }
                     lastOutboundImgRef.current = outCtx.getImageData(0, 0, frame.width, frame.height);
@@ -628,6 +631,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             isDarkSurface,
                             maskEnabled: effectiveMaskRef.current,
                             maskRect: maskRectRef.current,
+                            coordSpace: isSketch ? "px" : "0-1000",
                         });
                     }
                     drawHudOverlays(dispCtx, {
@@ -695,6 +699,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             isDarkSurface: isDark,
                             maskEnabled: effectiveMaskRef.current,
                             maskRect: maskRectRef.current,
+                            coordSpace: "px",
                         });
                     }
                     drawHudOverlays(dispCtx, {
@@ -772,32 +777,86 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     // --- Execute Live AI Tools on Stage (with smart collision avoidance & deduplication!) ---
     const executeStudioTool = useCallback(
         (name: string, args: Record<string, unknown>): Record<string, unknown> => {
-            if (name === "draw_point" || name === "draw_line" || name === "draw_curve" || name === "draw_arc") {
-                const st = atomicToolToStroke(name, args);
+            if (name === "draw_svg_layer") {
+                const grp = typeof args.group === "string" && args.group.trim() ? args.group.trim().toLowerCase().slice(0, 32) : "drawing";
+                const rawSvg = typeof args.svg === "string" ? args.svg : "";
+                const replace = args.replace === true;
+                const clearFirst = args.clearCanvas === true;
+                const parsed = parseSvgLayerToStrokes(rawSvg, grp);
+                if (parsed.length === 0) {
+                    const currentGroups = summarizeCanvasGroups([
+                        ...strokesRef.current,
+                        ...(sketchAnimatorRef.current?.peekQueued() ?? []),
+                    ]);
+                    pushLog("TOOL", "warn", `draw_svg_layer("${grp}") -> 0 valid SVG elements`);
+                    return {
+                        ok: false,
+                        error: "Could not parse any valid SVG elements from svg. Provide standard SVG elements (<path>, <circle>, <ellipse>, <rect>, <line>, <polygon>, <polyline>, <text>) inside viewBox 0 0 800 450.",
+                        canvasGroups: currentGroups,
+                    };
+                }
+                if (clearFirst) {
+                    sketchAnimatorRef.current?.interrupt();
+                    strokesRef.current = [];
+                    highlightsRef.current = [];
+                    notesRef.current = [];
+                    eraseEffectsRef.current = [];
+                    setAnnotationCount(0);
+                } else if (replace) {
+                    const allBefore = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
+                    const resolved = resolveStrokeGroupName(allBefore, grp) ?? grp;
+                    sketchAnimatorRef.current?.dropGroup(resolved);
+                    strokesRef.current = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() !== resolved);
+                }
+                sketchAnimatorRef.current?.enqueue(parsed, 95);
+                streamRef.current?.markActive();
+                streamRef.current?.requestKeyframe();
+                const allStrokes = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
+                const allGroups = listStrokeGroups(allStrokes);
+                setSketchGroups(allGroups);
+                const summary = isZh
+                    ? `${clearFirst ? "清空并 " : ""}SVG 绘制「${grp}」（${parsed.length} 个图形元素）`
+                    : `${clearFirst ? "Cleared & " : ""}SVG layer "${grp}" (${parsed.length} elements)`;
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", `draw_svg_layer(group="${grp}", elements=${parsed.length}${clearFirst ? ", clearCanvas=true" : ""}${replace ? ", replace=true" : ""})`);
+                return {
+                    ok: true,
+                    group: grp,
+                    elements: parsed.length,
+                    canvasGroups: summarizeCanvasGroups(allStrokes),
+                };
+            }
+            if (name === "draw_stroke" || name === "draw_point" || name === "draw_line" || name === "draw_curve") {
+                const st = atomicStrokeToCanvas(name, args);
                 if (!st) {
-                    return { error: `Invalid arguments for ${name}. Provide 0..1000 coordinates.` };
+                    return {
+                        ok: false,
+                        error: `Invalid arguments for ${name}. Use 800x450 pixel coordinates (X: 0..800, Y: 0..450).`,
+                    };
                 }
                 const grp = st.group ?? "drawing";
                 sketchAnimatorRef.current?.enqueue([st], 90);
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
-                const previewStrokes = [...strokesRef.current, st];
-                const allGroups = [...new Set([...listStrokeGroups(strokesRef.current), grp])];
-                setSketchGroups(allGroups);
+                const allStrokes = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
+                setSketchGroups(listStrokeGroups(allStrokes));
+                const kind = name === "draw_stroke" ? String(args.kind ?? "line") : name.replace("draw_", "");
                 const labelMap: Record<string, [string, string]> = {
-                    draw_point: ["画点", "Point"],
-                    draw_line: ["画直线", "Line"],
-                    draw_curve: ["画曲线", "Curve"],
-                    draw_arc: ["画圆/弧", "Arc"],
+                    point: ["画点", "Point"],
+                    line: ["画直线", "Line"],
+                    curve: ["画曲线", "Curve"],
                 };
-                const [zhLbl, enLbl] = labelMap[name]!;
+                const [zhLbl, enLbl] = labelMap[kind] ?? ["落笔", "Stroke"];
                 const summary = isZh ? `${zhLbl}（${grp}）` : `${enLbl} (${grp})`;
                 setMessages((prev) => [
                     ...prev,
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
-                pushLog("TOOL", "tool", `${name}(group="${grp}")`);
-                return { ok: true, group: grp, canvasGroups: summarizeCanvasGroups(previewStrokes) };
+                pushLog("TOOL", "tool", `${name}(kind="${kind}", group="${grp}")`);
+                return { ok: true, group: grp, canvasGroups: summarizeCanvasGroups(allStrokes) };
             }
             if (name === "erase") {
                 const mode = String(args.mode ?? "clear").toLowerCase();
@@ -808,39 +867,53 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             }
             if (name === "annotate") {
                 const kind = String(args.kind ?? "text").toLowerCase();
+                const isPx = stageModeRef.current === "sketch";
                 if (kind === "highlight") {
+                    const x01k = isPx ? (Number(args.x ?? 100) / STAGE_W) * 1000 : Number(args.x ?? 100);
+                    const y01k = isPx ? (Number(args.y ?? 100) / STAGE_H) * 1000 : Number(args.y ?? 100);
+                    const w01k = isPx ? (Number(args.width ?? 180) / STAGE_W) * 1000 : Number(args.width ?? 220);
+                    const h01k = isPx ? (Number(args.height ?? 120) / STAGE_H) * 1000 : Number(args.height ?? 160);
                     return executeStudioTool("highlight_region", {
-                        x: args.x,
-                        y: args.y,
-                        width: args.width ?? 220,
-                        height: args.height ?? 160,
+                        x: x01k,
+                        y: y01k,
+                        width: w01k,
+                        height: h01k,
                         label: args.text,
                     });
                 }
                 if (kind === "note") {
+                    const x01k = isPx ? (Number(args.x ?? 520) / STAGE_W) * 1000 : Number(args.x ?? 620);
+                    const y01k = isPx ? (Number(args.y ?? 260) / STAGE_H) * 1000 : Number(args.y ?? 540);
                     return executeStudioTool("add_sticky_note", {
-                        x: args.x,
-                        y: args.y,
+                        x: x01k,
+                        y: y01k,
                         text: args.text,
                         color: args.color,
                     });
                 }
-                const st = shapeSpecToStroke(
-                    {
-                        kind: "text",
-                        x: Number(args.x ?? 500),
-                        y: Number(args.y ?? 100),
-                        text: String(args.text ?? ""),
-                        color: typeof args.color === "string" ? args.color : "#4f46e5",
-                        fontSize: 18,
-                    },
-                    typeof args.group === "string" ? args.group : "label",
-                );
-                if (!st) return { error: "Missing text content" };
+                const labelText = String(args.text ?? "").trim().slice(0, 64);
+                if (!labelText) return { ok: false, error: "Missing text content" };
+                const tx = isPx
+                    ? Math.max(10, Math.min(STAGE_W - 10, Number(args.x ?? STAGE_W / 2)))
+                    : (Math.max(0, Math.min(1000, Number(args.x ?? 500))) / 1000) * STAGE_W;
+                const ty = isPx
+                    ? Math.max(20, Math.min(STAGE_H - 10, Number(args.y ?? 60)))
+                    : (Math.max(0, Math.min(1000, Number(args.y ?? 100))) / 1000) * STAGE_H;
+                const grp = typeof args.group === "string" && args.group.trim() ? args.group.trim().toLowerCase().slice(0, 32) : "label";
+                const st: Stroke = {
+                    color: typeof args.color === "string" && args.color.trim() ? args.color.trim() : "#4f46e5",
+                    size: 18,
+                    points: [{ x: tx, y: ty }],
+                    group: grp,
+                    by: "ai",
+                    label: labelText,
+                    progress: 0,
+                };
                 sketchAnimatorRef.current?.enqueue([st], 90);
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
-                const allGroups = [...new Set([...listStrokeGroups(strokesRef.current), st.group ?? "label"])];
+                const allStrokes = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
+                const allGroups = listStrokeGroups(allStrokes);
                 setSketchGroups(allGroups);
                 const summary = isZh ? `画布写字：「${st.label}」` : `Wrote "${st.label}"`;
                 setMessages((prev) => [
@@ -848,7 +921,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
                 pushLog("TOOL", "tool", `annotate(text="${st.label}")`);
-                return { ok: true, groups: allGroups };
+                return { ok: true, groups: allGroups, canvasGroups: summarizeCanvasGroups(allStrokes) };
             }
             if (name === "draw_batch" || name === "draw_shape") {
                 const rawGroup = typeof args.group === "string" && args.group.trim() ? args.group.trim().toLowerCase() : "drawing";
@@ -880,11 +953,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             }
             if (name === "erase_group") {
                 const rawGroup = String(args.group ?? "").trim().toLowerCase();
-                if (!rawGroup) return { error: "Missing group name to erase", canvasGroups: summarizeCanvasGroups(strokesRef.current) };
-                sketchAnimatorRef.current?.interrupt();
-                const resolvedGroup = resolveStrokeGroupName(strokesRef.current, rawGroup);
+                const allCurrent = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
+                if (!rawGroup) return { ok: false, error: "Missing group name to erase", canvasGroups: summarizeCanvasGroups(allCurrent) };
+                const resolvedGroup = resolveStrokeGroupName(allCurrent, rawGroup);
                 if (!resolvedGroup) {
-                    const currentGroups = summarizeCanvasGroups(strokesRef.current);
+                    const currentGroups = summarizeCanvasGroups(allCurrent);
                     const available = currentGroups.map((g) => g.group).join(", ") || "none";
                     const summary = isZh
                         ? `未找到「${rawGroup}」分组（当前可用：${available}）`
@@ -896,19 +969,27 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     pushLog("TOOL", "warn", `erase_group("${rawGroup}") -> not found; available=[${available}]`);
                     return {
                         ok: false,
-                        error: `Group "${rawGroup}" not found on canvas. Call erase(mode="group") with an exact group name from canvasGroups, or use erase(mode="region") with coordinates from canvasGroups / the 0..1000 ruler.`,
+                        error: `Group "${rawGroup}" not found on canvas. Call erase(mode="group") with an exact group name from canvasGroups, or use erase(mode="region") with 800x450 pixel coordinates from canvasGroups / the ruler.`,
                         canvasGroups: currentGroups,
                     };
                 }
-                const matching = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() === resolvedGroup);
+                const matching = allCurrent.filter((s) => (s.group ?? "").toLowerCase() === resolvedGroup);
                 const bounds = computeStrokesBounds(matching);
+                const isPx = stageModeRef.current === "sketch";
                 const erasedBbox = bounds
-                    ? {
-                          x: Math.round((bounds.x / STAGE_W) * 1000),
-                          y: Math.round((bounds.y / STAGE_H) * 1000),
-                          width: Math.round((bounds.width / STAGE_W) * 1000),
-                          height: Math.round((bounds.height / STAGE_H) * 1000),
-                      }
+                    ? isPx
+                        ? {
+                              x: Math.round(bounds.x),
+                              y: Math.round(bounds.y),
+                              width: Math.round(bounds.width),
+                              height: Math.round(bounds.height),
+                          }
+                        : {
+                              x: Math.round((bounds.x / STAGE_W) * 1000),
+                              y: Math.round((bounds.y / STAGE_H) * 1000),
+                              width: Math.round((bounds.width / STAGE_W) * 1000),
+                              height: Math.round((bounds.height / STAGE_H) * 1000),
+                          }
                     : undefined;
                 if (bounds) {
                     eraseEffectsRef.current = [
@@ -922,10 +1003,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         },
                     ];
                 }
+                // Drop ONLY this group's queued strokes — never interrupt unrelated newly queued groups!
+                sketchAnimatorRef.current?.dropGroup(resolvedGroup);
                 const remaining = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() !== resolvedGroup);
-                const removed = strokesRef.current.length - remaining.length;
+                const removed = matching.length;
                 strokesRef.current = remaining;
-                const groupsLeft = listStrokeGroups(remaining);
+                const allRemaining = [...remaining, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
+                const groupsLeft = listStrokeGroups(allRemaining);
                 setSketchGroups(groupsLeft);
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
@@ -942,15 +1026,24 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     group: resolvedGroup,
                     removed,
                     erasedBbox,
-                    canvasGroups: summarizeCanvasGroups(remaining),
+                    canvasGroups: summarizeCanvasGroups(allRemaining),
                 };
             }
             if (name === "erase_region") {
                 sketchAnimatorRef.current?.interrupt();
-                const rx = (Math.max(0, Math.min(1000, Number(args.x ?? 0))) / 1000) * STAGE_W;
-                const ry = (Math.max(0, Math.min(1000, Number(args.y ?? 0))) / 1000) * STAGE_H;
-                const rw = (Math.max(20, Math.min(1000, Number(args.width ?? 200))) / 1000) * STAGE_W;
-                const rh = (Math.max(20, Math.min(1000, Number(args.height ?? 200))) / 1000) * STAGE_H;
+                const isPx = stageModeRef.current === "sketch";
+                const rx = isPx
+                    ? Math.max(0, Math.min(STAGE_W, Number(args.x ?? 0)))
+                    : (Math.max(0, Math.min(1000, Number(args.x ?? 0))) / 1000) * STAGE_W;
+                const ry = isPx
+                    ? Math.max(0, Math.min(STAGE_H, Number(args.y ?? 0)))
+                    : (Math.max(0, Math.min(1000, Number(args.y ?? 0))) / 1000) * STAGE_H;
+                const rw = isPx
+                    ? Math.max(16, Math.min(STAGE_W, Number(args.width ?? 160)))
+                    : (Math.max(20, Math.min(1000, Number(args.width ?? 200))) / 1000) * STAGE_W;
+                const rh = isPx
+                    ? Math.max(16, Math.min(STAGE_H, Number(args.height ?? 160)))
+                    : (Math.max(20, Math.min(1000, Number(args.height ?? 200))) / 1000) * STAGE_H;
                 const box = { x: rx, y: ry, width: rw, height: rh };
                 eraseEffectsRef.current = [
                     ...eraseEffectsRef.current.slice(-2),
@@ -982,7 +1075,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     return {
                         ok: false,
                         removed: 0,
-                        error: "No strokes intersected that region. Use the visible 0..1000 ruler or canvasGroups bboxes to retry with accurate coordinates or erase(mode='group').",
+                        error: "No strokes intersected that region. Use the visible 800x450 pixel ruler or canvasGroups bboxes to retry with accurate coordinates or erase(mode='group').",
                         canvasGroups: currentGroups,
                     };
                 }
@@ -1570,15 +1663,19 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 if (connectSeqRef.current !== mySeq) return { error: "Inactive session" };
                 if (!web) {
                     const res = executeStudioTool(name, args);
-                    // Push updated canvas frame shortly after drawing/erasing so Gemini sees its own brushstrokes
-                    window.setTimeout(() => {
+                    // Push updated canvas frames after drawing/erasing so Gemini sees both early & completed SVG layers
+                    const triggerSync = () => {
                         if (connectSeqRef.current !== mySeq) return;
                         if (pushWsFrameRef.current) pushWsFrameRef.current(true);
                         else {
                             streamRef.current?.requestKeyframe();
                             repaintWebRtcRef.current?.();
                         }
-                    }, 220);
+                    };
+                    window.setTimeout(triggerSync, 300);
+                    if (name === "draw_svg_layer") {
+                        window.setTimeout(triggerSync, 1350);
+                    }
                     return res;
                 }
                 if (!webDriver.current || !id || seen.has(id)) return { error: "Inactive or duplicate action" };
@@ -1694,7 +1791,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     model: targetModel,
                     systemInstruction: sysPrompt,
                     tools,
-                    thinkingLevel: !isDuplex && (web || targetMode === "sketch") ? "minimal" : "low",
+                    thinkingLevel: !isDuplex && web ? "minimal" : "low",
                     speechConfig: [{ voice, language: isZh ? "zh-CN" : "en-US" }],
                     mintAuthToken: true,
                 });
@@ -1743,85 +1840,152 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         return txt.trim() ? (JSON.parse(txt) as LiveInteractionEvent) : null;
                     };
 
-                    const handleWebRtcWireMessage = async (ev: MessageEvent, replyChannel?: RTCDataChannel) => {
-                        if (connectSeqRef.current !== mySeq) return;
-                        try {
-                            const msg = await decodeDcPayload(ev.data);
-                            if (!msg || typeof msg.event_type !== "string") return;
+                    // Serialize DataChannel messages so async Blob decoding never reorders events,
+                    // AND coalesce sketch tool bursts (90ms) so clear/erase always run BEFORE draws in the same burst!
+                    let dcWireChain: Promise<void> = Promise.resolve();
+                    interface QueuedSketchCall {
+                        msg: LiveInteractionEvent;
+                        replyChannel?: RTCDataChannel;
+                        seq: number;
+                    }
+                    let sketchBurstQueue: QueuedSketchCall[] = [];
+                    let sketchBurstTimer: number | null = null;
+                    let sketchBurstSeq = 0;
 
-                            if (msg.event_type === "interaction.connected") {
-                                streamRef.current?.requestKeyframe();
-                                repaintOutboundForWebRtc();
-                                window.setTimeout(() => {
-                                    if (connectSeqRef.current === mySeq) repaintOutboundForWebRtc();
-                                }, 180);
-                                window.setTimeout(() => {
-                                    if (connectSeqRef.current === mySeq) repaintOutboundForWebRtc();
-                                }, 420);
-                                pushLog("LIVE", "ok", "interaction.connected");
-                            } else if (msg.event_type === "output.transcript.start") {
-                                const src: "user" | "model" = msg.source === "user" ? "user" : "model";
-                                if (msg.transcript_id) transcriptSourcesRef.current.set(msg.transcript_id, src);
-                                if (src === "model") {
-                                    activeUserMsgIdRef.current = null;
-                                    setDuplexPhase("speaking");
-                                } else {
-                                    activeModelMsgIdRef.current = null;
-                                }
-                            } else if (msg.event_type === "output.transcript.delta") {
-                                if (msg.transcription_type !== "interim" && msg.text) {
-                                    const src: "user" | "model" =
-                                        (msg.transcript_id ? transcriptSourcesRef.current.get(msg.transcript_id) : undefined) ??
-                                        (msg.source === "user" ? "user" : "model");
+                    const sketchCallPriority = (msg: LiveInteractionEvent): number => {
+                        const n = msg.name ?? "";
+                        const a = (msg.arguments || {}) as Record<string, unknown>;
+                        if (n === "clear_canvas" || (n === "erase" && String(a.mode ?? "clear").toLowerCase() === "clear")) return 0;
+                        if (n === "erase" || n === "erase_group" || n === "erase_region" || n === "undo_strokes") return 1;
+                        if (n === "draw_svg_layer" && a.clearCanvas === true) return 2;
+                        if (n === "draw_svg_layer" || n === "draw_stroke" || n === "draw_batch" || n === "draw_shape") return 3;
+                        return 4;
+                    };
+
+                    const flushSketchBurst = async () => {
+                        sketchBurstTimer = null;
+                        if (connectSeqRef.current !== mySeq || sketchBurstQueue.length === 0) return;
+                        const batch = sketchBurstQueue.splice(0, sketchBurstQueue.length);
+                        batch.sort((a, b) => {
+                            const pa = sketchCallPriority(a.msg);
+                            const pb = sketchCallPriority(b.msg);
+                            return pa !== pb ? pa - pb : a.seq - b.seq;
+                        });
+                        for (const item of batch) {
+                            if (connectSeqRef.current !== mySeq) return;
+                            const { msg, replyChannel } = item;
+                            const result = await execute(msg.call_id ?? "", msg.name!, (msg.arguments || {}) as Record<string, unknown>);
+                            if (connectSeqRef.current !== mySeq) return;
+                            const replyPayload = JSON.stringify({
+                                event_type: "function_result",
+                                call_id: msg.call_id ?? "",
+                                name: msg.name,
+                                is_error: Boolean(result.error),
+                                result,
+                            });
+                            const outCh = replyChannel?.readyState === "open" ? replyChannel : dcRef.current;
+                            if (outCh?.readyState === "open") outCh.send(replyPayload);
+                        }
+                    };
+
+                    const handleWebRtcWireMessage = (ev: MessageEvent, replyChannel?: RTCDataChannel) => {
+                        dcWireChain = dcWireChain.then(async () => {
+                            if (connectSeqRef.current !== mySeq) return;
+                            try {
+                                const msg = await decodeDcPayload(ev.data);
+                                if (!msg || typeof msg.event_type !== "string") return;
+
+                                if (msg.event_type === "interaction.connected") {
+                                    streamRef.current?.requestKeyframe();
+                                    repaintOutboundForWebRtc();
+                                    window.setTimeout(() => {
+                                        if (connectSeqRef.current === mySeq) repaintOutboundForWebRtc();
+                                    }, 180);
+                                    window.setTimeout(() => {
+                                        if (connectSeqRef.current === mySeq) repaintOutboundForWebRtc();
+                                    }, 420);
+                                    pushLog("LIVE", "ok", "interaction.connected");
+                                } else if (msg.event_type === "output.transcript.start") {
+                                    const src: "user" | "model" = msg.source === "user" ? "user" : "model";
+                                    if (msg.transcript_id) transcriptSourcesRef.current.set(msg.transcript_id, src);
                                     if (src === "model") {
                                         activeUserMsgIdRef.current = null;
                                         setDuplexPhase("speaking");
                                     } else {
                                         activeModelMsgIdRef.current = null;
                                     }
-                                    appendTranscriptDelta(src, msg.text);
-                                    if (src === "model") markModelAudioReceived();
+                                } else if (msg.event_type === "output.transcript.delta") {
+                                    if (msg.transcription_type !== "interim" && msg.text) {
+                                        const src: "user" | "model" =
+                                            (msg.transcript_id ? transcriptSourcesRef.current.get(msg.transcript_id) : undefined) ??
+                                            (msg.source === "user" ? "user" : "model");
+                                        if (src === "model") {
+                                            activeUserMsgIdRef.current = null;
+                                            setDuplexPhase("speaking");
+                                        } else {
+                                            activeModelMsgIdRef.current = null;
+                                        }
+                                        appendTranscriptDelta(src, msg.text);
+                                        if (src === "model") markModelAudioReceived();
+                                    }
+                                } else if (msg.event_type === "output.transcript.stop") {
+                                    if (msg.transcript_id) transcriptSourcesRef.current.delete(msg.transcript_id);
+                                    activeModelMsgIdRef.current = null;
+                                    activeUserMsgIdRef.current = null;
+                                    scheduleSubtitleFade(5200);
+                                } else if (msg.event_type === "output.interrupted") {
+                                    if (sketchBurstTimer !== null) {
+                                        window.clearTimeout(sketchBurstTimer);
+                                        sketchBurstTimer = null;
+                                    }
+                                    sketchBurstQueue = [];
+                                    handleBargeIn();
+                                } else if (msg.event_type === "function_call" && msg.name) {
+                                    if (targetMode === "sketch") {
+                                        sketchBurstQueue.push({ msg, replyChannel, seq: ++sketchBurstSeq });
+                                        if (sketchBurstTimer !== null) window.clearTimeout(sketchBurstTimer);
+                                        sketchBurstTimer = window.setTimeout(() => {
+                                            void flushSketchBurst();
+                                        }, 110);
+                                    } else {
+                                        const result = await execute(msg.call_id ?? "", msg.name, (msg.arguments || {}) as Record<string, unknown>);
+                                        if (connectSeqRef.current !== mySeq) return;
+                                        const replyPayload = JSON.stringify({
+                                            event_type: "function_result",
+                                            call_id: msg.call_id ?? "",
+                                            name: msg.name,
+                                            is_error: Boolean(result.error),
+                                            result,
+                                        });
+                                        const outCh = replyChannel?.readyState === "open" ? replyChannel : dcRef.current;
+                                        if (outCh?.readyState === "open") outCh.send(replyPayload);
+                                    }
+                                } else if (msg.event_type === "usage_update") {
+                                    pushLog("USAGE", "info", `tokens=${String(msg.total_tokens ?? "?")}`);
+                                } else if (msg.event_type === "interaction.status_update" && msg.status === "idle") {
+                                    if (sketchBurstTimer !== null) {
+                                        window.clearTimeout(sketchBurstTimer);
+                                        await flushSketchBurst();
+                                    }
+                                    activeModelMsgIdRef.current = null;
+                                    sendingTurnRef.current = false;
+                                    setSendingTurn(false);
+                                    setDuplexPhase("listening");
+                                    scheduleSubtitleFade(5200);
+                                    finalizeTurnTiming();
+                                    if (turnUnlockTimerRef.current !== null) {
+                                        window.clearTimeout(turnUnlockTimerRef.current);
+                                        turnUnlockTimerRef.current = null;
+                                    }
+                                } else if (msg.event_type === "error") {
+                                    sendingTurnRef.current = false;
+                                    setSendingTurn(false);
+                                    pushLog("ERROR", "err", msg.error?.message || "Live server error");
                                 }
-                            } else if (msg.event_type === "output.transcript.stop") {
-                                if (msg.transcript_id) transcriptSourcesRef.current.delete(msg.transcript_id);
-                                activeModelMsgIdRef.current = null;
-                                activeUserMsgIdRef.current = null;
-                                scheduleSubtitleFade(5200);
-                            } else if (msg.event_type === "output.interrupted") {
-                                handleBargeIn();
-                            } else if (msg.event_type === "function_call" && msg.name) {
-                                const result = await execute(msg.call_id ?? "", msg.name, (msg.arguments || {}) as Record<string, unknown>);
-                                if (connectSeqRef.current !== mySeq) return;
-                                const replyPayload = JSON.stringify({
-                                    event_type: "function_result",
-                                    call_id: msg.call_id ?? "",
-                                    name: msg.name,
-                                    is_error: Boolean(result.error),
-                                    result,
-                                });
-                                const outCh = replyChannel?.readyState === "open" ? replyChannel : dcRef.current;
-                                if (outCh?.readyState === "open") outCh.send(replyPayload);
-                            } else if (msg.event_type === "usage_update") {
-                                pushLog("USAGE", "info", `tokens=${String(msg.total_tokens ?? "?")}`);
-                            } else if (msg.event_type === "interaction.status_update" && msg.status === "idle") {
-                                activeModelMsgIdRef.current = null;
-                                sendingTurnRef.current = false;
-                                setSendingTurn(false);
-                                setDuplexPhase("listening");
-                                scheduleSubtitleFade(5200);
-                                finalizeTurnTiming();
-                                if (turnUnlockTimerRef.current !== null) {
-                                    window.clearTimeout(turnUnlockTimerRef.current);
-                                    turnUnlockTimerRef.current = null;
-                                }
-                            } else if (msg.event_type === "error") {
-                                sendingTurnRef.current = false;
-                                setSendingTurn(false);
-                                pushLog("ERROR", "err", msg.error?.message || "Live server error");
+                            } catch (err) {
+                                pushLog("DC-ERR", "err", err instanceof Error ? err.message : String(err));
                             }
-                        } catch (err) {
-                            pushLog("DC-ERR", "err", err instanceof Error ? err.message : String(err));
-                        }
+                        });
                     };
 
                     pc.ondatachannel = (ev) => {
@@ -1931,6 +2095,37 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
                     pushLog("SDP", "info", isZh ? "WebRTC Answer 交换成功，等待 ICE 连通…" : "SDP answer set, connecting ICE…");
                 } else {
+                    const wsSketchBurst: Array<{
+                        id: string;
+                        name: string;
+                        args: Record<string, unknown>;
+                        respond: (r: Record<string, unknown>) => void;
+                        seq: number;
+                    }> = [];
+                    let wsBurstTimer: number | null = null;
+                    let wsBurstSeq = 0;
+                    const wsSketchPriority = (name: string, args: Record<string, unknown>): number => {
+                        if (name === "clear_canvas" || (name === "erase" && String(args.mode ?? "clear").toLowerCase() === "clear")) return 0;
+                        if (name === "erase" || name === "erase_group" || name === "erase_region" || name === "undo_strokes") return 1;
+                        if (name === "draw_svg_layer" && args.clearCanvas === true) return 2;
+                        if (name === "draw_svg_layer" || name === "draw_stroke" || name === "draw_batch" || name === "draw_shape") return 3;
+                        return 4;
+                    };
+                    const flushWsSketchBurst = async () => {
+                        wsBurstTimer = null;
+                        if (connectSeqRef.current !== mySeq || wsSketchBurst.length === 0) return;
+                        const batch = wsSketchBurst.splice(0, wsSketchBurst.length);
+                        batch.sort((a, b) => {
+                            const pa = wsSketchPriority(a.name, a.args);
+                            const pb = wsSketchPriority(b.name, b.args);
+                            return pa !== pb ? pa - pb : a.seq - b.seq;
+                        });
+                        for (const item of batch) {
+                            if (connectSeqRef.current !== mySeq) return;
+                            const result = await execute(item.id, item.name, item.args);
+                            item.respond(result);
+                        }
+                    };
                     const dive = createDive({
                         sourceId: "opendive-studio-ws",
                         maxFps: web ? 4 : 1,
@@ -1940,7 +2135,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             interactionId: session.interactionId,
                             model: targetModel,
                             authToken: session.authToken,
-                            overlayGrid: overlayGridRef.current || targetMode === "sketch",
+                            overlayGrid: targetMode === "sketch" ? false : overlayGridRef.current,
                             onAudioChunk: (b64) => playPcm24kBase64(b64),
                             onRawEvent: (msg) => {
                                 if (msg.event_type === "usage_update") {
@@ -1960,10 +2155,33 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                 activeModelMsgIdRef.current = null;
                                 appendTranscriptDelta("user", ev.text);
                             } else if (ev.type === "toolCall") {
-                                void execute(ev.call.id, ev.call.name, ev.call.args).then(result => ev.call.respond(result));
+                                if (targetMode === "sketch") {
+                                    wsSketchBurst.push({
+                                        id: ev.call.id,
+                                        name: ev.call.name,
+                                        args: ev.call.args,
+                                        respond: (r) => ev.call.respond(r),
+                                        seq: ++wsBurstSeq,
+                                    });
+                                    if (wsBurstTimer !== null) window.clearTimeout(wsBurstTimer);
+                                    wsBurstTimer = window.setTimeout(() => {
+                                        void flushWsSketchBurst();
+                                    }, 110);
+                                } else {
+                                    void execute(ev.call.id, ev.call.name, ev.call.args).then((result) => ev.call.respond(result));
+                                }
                             } else if (ev.type === "interrupted") {
+                                if (wsBurstTimer !== null) {
+                                    window.clearTimeout(wsBurstTimer);
+                                    wsBurstTimer = null;
+                                }
+                                wsSketchBurst.length = 0;
                                 handleBargeIn();
                             } else if (ev.type === "turnComplete") {
+                                if (wsBurstTimer !== null) {
+                                    window.clearTimeout(wsBurstTimer);
+                                    void flushWsSketchBurst();
+                                }
                                 activeModelMsgIdRef.current = null;
                                 sendingTurnRef.current = false;
                                 setSendingTurn(false);
@@ -2007,9 +2225,27 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
                     const pushFrame = (forceKeyframe = false) => {
                         if (!diveRef.current || diveRef.current.state !== "running" || (!forceKeyframe && !web && sendingTurnRef.current)) return;
-                        const srcCtx = srcCanvasRef.current?.getContext("2d", { willReadFrequently: true });
-                        if (!srcCtx) return;
+                        const srcCanvas = srcCanvasRef.current;
+                        if (!srcCanvas) return;
                         if (forceKeyframe) diveRef.current.stream.requestKeyframe();
+                        if (targetMode === "sketch") {
+                            const outCanvas = outboundCanvasRef.current;
+                            const outCtx = outCanvas?.getContext("2d", { willReadFrequently: true });
+                            if (outCtx) {
+                                outCtx.drawImage(srcCanvas, 0, 0);
+                                drawCoordinateRuler(outCtx, {
+                                    isDarkSurface: isDarkThemeRef.current,
+                                    maskEnabled: effectiveMaskRef.current,
+                                    maskRect: maskRectRef.current,
+                                    coordSpace: "px",
+                                });
+                                const img = outCtx.getImageData(0, 0, STAGE_W, STAGE_H);
+                                diveRef.current.stream.push({ width: STAGE_W, height: STAGE_H, rgba: img.data }, performance.now());
+                                return;
+                            }
+                        }
+                        const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+                        if (!srcCtx) return;
                         const img = srcCtx.getImageData(0, 0, STAGE_W, STAGE_H);
                         diveRef.current.stream.push({ width: STAGE_W, height: STAGE_H, rgba: img.data }, performance.now());
                     };

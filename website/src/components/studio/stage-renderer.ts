@@ -8,11 +8,19 @@ export interface Stroke {
     group?: string;
     author?: "user" | "ai";
     color: string;
+    /** False for fill-only SVG elements (stroke="none") */
+    hasStroke?: boolean;
     fill?: string;
     size: number;
     points: Array<{ x: number; y: number }>;
     closed?: boolean;
     smooth?: boolean;
+    /** Native Path2D compiled from SVG geometry for razor-sharp cubic Béziers & compound paths */
+    svgPath2D?: Path2D;
+    fillRule?: CanvasFillRule;
+    opacity?: number;
+    fillOpacity?: number;
+    strokeOpacity?: number;
     /** 0..1 progressive reveal animation for AI live drawing (undefined or 1 = complete) */
     progress?: number;
     label?: string;
@@ -618,37 +626,58 @@ function drawStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], isDark: b
 
     for (const s of strokes) {
         const progress = s.progress === undefined ? 1 : Math.max(0, Math.min(1, s.progress));
+        const baseAlpha = s.opacity ?? 1;
+        const shouldStroke = s.hasStroke !== false;
         if (s.points.length >= 2) {
-            const visiblePts = slicePointsByProgress(s.points, progress);
-            if (visiblePts.length >= 2) {
-                traceSmoothPath(ctx, visiblePts, s.smooth);
-                if (s.closed && progress >= 0.999) ctx.closePath();
-                if (s.fill && progress >= 0.65) {
-                    const prevAlpha = ctx.globalAlpha;
-                    ctx.globalAlpha = prevAlpha * Math.min(1, (progress - 0.65) / 0.35);
+            if (progress >= 0.999 && s.svgPath2D) {
+                // Pixel-perfect native SVG Path2D fill + stroke (handles crescent moons, cubic Béziers, holes!)
+                if (s.fill) {
+                    ctx.globalAlpha = baseAlpha * (s.fillOpacity ?? 1);
                     ctx.fillStyle = s.fill;
-                    ctx.fill();
-                    ctx.globalAlpha = prevAlpha;
+                    ctx.fill(s.svgPath2D, s.fillRule ?? "nonzero");
                 }
-                ctx.strokeStyle = s.color;
-                ctx.lineWidth = s.size;
-                ctx.stroke();
+                if (shouldStroke && s.size > 0) {
+                    ctx.globalAlpha = baseAlpha * (s.strokeOpacity ?? 1);
+                    ctx.strokeStyle = s.color;
+                    ctx.lineWidth = s.size;
+                    ctx.stroke(s.svgPath2D);
+                }
+                ctx.globalAlpha = 1;
+            } else {
+                const visiblePts = slicePointsByProgress(s.points, progress);
+                if (visiblePts.length >= 2) {
+                    traceSmoothPath(ctx, visiblePts, s.smooth);
+                    if (s.closed && progress >= 0.999) ctx.closePath();
+                    if (s.fill && progress >= 0.6) {
+                        const fade = Math.min(1, (progress - 0.6) / 0.4);
+                        ctx.globalAlpha = baseAlpha * (s.fillOpacity ?? 1) * fade;
+                        ctx.fillStyle = s.fill;
+                        if (s.svgPath2D) ctx.fill(s.svgPath2D, s.fillRule ?? "nonzero");
+                        else ctx.fill();
+                    }
+                    if (shouldStroke || progress < 0.999) {
+                        ctx.globalAlpha = baseAlpha * (s.strokeOpacity ?? 1);
+                        ctx.strokeStyle = s.color;
+                        ctx.lineWidth = shouldStroke ? s.size : Math.max(1.8, Math.min(3, s.size));
+                        ctx.stroke();
+                    }
+                    ctx.globalAlpha = 1;
 
-                if (progress < 0.999 && s.author === "ai") {
-                    const tip = visiblePts[visiblePts.length - 1]!;
-                    activePenTip = { x: tip.x, y: tip.y, color: s.color };
+                    if (progress < 0.999 && s.author === "ai") {
+                        const tip = visiblePts[visiblePts.length - 1]!;
+                        activePenTip = { x: tip.x, y: tip.y, color: s.color };
+                    }
                 }
             }
         }
         if (s.label && s.labelPos && progress >= 0.35) {
-            const prevAlpha = ctx.globalAlpha;
-            ctx.globalAlpha = prevAlpha * Math.min(1, (progress - 0.35) / 0.65);
+            ctx.globalAlpha = baseAlpha * Math.min(1, (progress - 0.35) / 0.65);
             ctx.fillStyle = s.author === "ai" ? s.color : isDark ? "#e2e8f0" : "#1e293b";
             ctx.font = `600 ${s.fontSize ?? 13}px 'JetBrains Mono', Inter, 'PingFang SC', sans-serif`;
             ctx.textAlign = "center";
             ctx.fillText(s.label, s.labelPos.x, s.labelPos.y);
             ctx.textAlign = "left";
-            ctx.globalAlpha = prevAlpha;
+            ctx.globalAlpha = 1;
         }
     }
 
@@ -797,12 +826,15 @@ export function drawCoordinateRuler(
         isDarkSurface: boolean;
         maskEnabled: boolean;
         maskRect: Rect;
+        /** "0-1000" (default normalized) or "px" (1:1 800x450 SVG pixel ruler for Live AI Board). */
+        coordSpace?: "0-1000" | "px";
     },
 ) {
     const W = STAGE_W;
     const H = STAGE_H;
-    const cols = 10;
-    const rows = 10;
+    const isPx = opts.coordSpace === "px";
+    const xTicks = isPx ? [100, 200, 300, 400, 500, 600, 700] : [100, 200, 300, 400, 500, 600, 700, 800, 900];
+    const yTicks = isPx ? [100, 200, 300, 400] : [100, 200, 300, 400, 500, 600, 700, 800, 900];
     const mx = opts.maskRect.x * W;
     const my = opts.maskRect.y * H;
     const mw = opts.maskRect.width * W;
@@ -815,9 +847,10 @@ export function drawCoordinateRuler(
     ctx.lineWidth = 1;
 
     // Grid lines
-    for (let c = 1; c < cols; c++) {
-        const x = Math.round((c * W) / cols) + 0.5;
-        const major = c % 2 === 0;
+    for (let i = 0; i < xTicks.length; i++) {
+        const val = xTicks[i]!;
+        const x = Math.round(isPx ? val : (val / 1000) * W) + 0.5;
+        const major = val % 200 === 0;
         ctx.strokeStyle = opts.isDarkSurface
             ? major
                 ? "rgba(129, 140, 248, 0.34)"
@@ -831,9 +864,10 @@ export function drawCoordinateRuler(
         ctx.lineTo(x, H);
         ctx.stroke();
     }
-    for (let r = 1; r < rows; r++) {
-        const y = Math.round((r * H) / rows) + 0.5;
-        const major = r % 2 === 0;
+    for (let i = 0; i < yTicks.length; i++) {
+        const val = yTicks[i]!;
+        const y = Math.round(isPx ? val : (val / 1000) * H) + 0.5;
+        const major = val % 200 === 0;
         ctx.strokeStyle = opts.isDarkSurface
             ? major
                 ? "rgba(129, 140, 248, 0.34)"
@@ -871,16 +905,13 @@ export function drawCoordinateRuler(
         ctx.fillText(label, px + pw / 2, py + ph / 2 + 0.5);
     };
 
-    for (let c = 1; c < cols; c++) {
-        const x = Math.round((c * W) / cols);
-        const label = String(c * 100);
-        drawPill(x - 13, 4, 26, 14, label);
+    for (const val of xTicks) {
+        const x = Math.round(isPx ? val : (val / 1000) * W);
+        drawPill(x - 13, 4, 26, 14, String(val));
     }
-    for (let r = 1; r < rows; r++) {
-        const y = Math.round((r * H) / rows);
-        const label = String(r * 100);
-        // Compact 20px-wide left pill (x=2..22) stays cleanly clear of Dashboard text at x=24
-        drawPill(2, y - 7, 20, 14, label);
+    for (const val of yTicks) {
+        const y = Math.round(isPx ? val : (val / 1000) * H);
+        drawPill(2, y - 7, 22, 14, String(val));
     }
 
     ctx.restore();
