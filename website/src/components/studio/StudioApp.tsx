@@ -1647,7 +1647,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     model: targetModel,
                     systemInstruction: sysPrompt,
                     tools,
-                    thinkingLevel: web ? "minimal" : "low",
+                    thinkingLevel: !isDuplex && (web || targetMode === "sketch") ? "minimal" : "low",
                     speechConfig: [{ voice, language: isZh ? "zh-CN" : "en-US" }],
                     mintAuthToken: true,
                 });
@@ -1696,7 +1696,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         return txt.trim() ? (JSON.parse(txt) as LiveInteractionEvent) : null;
                     };
 
-                    const handleWebRtcWireMessage = async (ev: MessageEvent) => {
+                    const handleWebRtcWireMessage = async (ev: MessageEvent, replyChannel?: RTCDataChannel) => {
                         if (connectSeqRef.current !== mySeq) return;
                         try {
                             const msg = await decodeDcPayload(ev.data);
@@ -1752,7 +1752,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                     is_error: Boolean(result.error),
                                     result,
                                 });
-                                if (dcRef.current?.readyState === "open") dcRef.current.send(replyPayload);
+                                const outCh = replyChannel?.readyState === "open" ? replyChannel : dcRef.current;
+                                if (outCh?.readyState === "open") outCh.send(replyPayload);
                             } else if (msg.event_type === "usage_update") {
                                 pushLog("USAGE", "info", `tokens=${String(msg.total_tokens ?? "?")}`);
                             } else if (msg.event_type === "interaction.status_update" && msg.status === "idle") {
@@ -1777,9 +1778,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     };
 
                     pc.ondatachannel = (ev) => {
-                        pushLog("DC", "ok", `server channel "${ev.channel.label}" attached`);
-                        ev.channel.onmessage = (m) => {
-                            void handleWebRtcWireMessage(m);
+                        const serverCh = ev.channel;
+                        pushLog("DC", "ok", `server channel "${serverCh.label}" attached`);
+                        serverCh.onmessage = (m) => {
+                            void handleWebRtcWireMessage(m, serverCh);
                         };
                     };
 
@@ -1816,7 +1818,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     const dc = pc.createDataChannel("events");
                     dcRef.current = dc;
                     dc.onmessage = (m) => {
-                        void handleWebRtcWireMessage(m);
+                        void handleWebRtcWireMessage(m, dc);
                     };
 
                     streamRef.current?.requestKeyframe();
@@ -3997,20 +3999,33 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     <div className="border-t border-slate-900/[0.08] bg-slate-50/70 p-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
                         {isDuplex ? (
                             <div className="space-y-2">
-                                <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2 text-[12px] text-slate-700 dark:border-[#818cf8]/25 dark:bg-[#5e6ad2]/12 dark:text-[#c7d2fe]">
-                                    {isZh
-                                        ? "🎙️ 当前为 Duplex 1 纯语音全双工模式：直接对着麦克风说话（无需打字），AI 说话时可随时插嘴打断。"
-                                        : "🎙️ Duplex 1 is voice-only full-duplex: speak directly into your mic & interrupt anytime."}
+                                <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-[12px] leading-relaxed text-slate-700 dark:border-amber-400/25 dark:bg-amber-500/12 dark:text-amber-100">
+                                    {stageMode === "sketch" || webMode
+                                        ? isZh
+                                            ? "🎙️ 当前为 Duplex 1 预览模式（纯语音全双工）。注意：Google 云端 Duplex 1 异步工具调度偶发卡顿/空等（只说「正在处理」不落笔）；画画/操作网页推荐用 Live 1（同样支持语音边说边画与随时插嘴打断，且工具 100% 稳定秒响应）。"
+                                            : "🎙️ Duplex 1 Preview (voice-only). Note: Google's Duplex 1 preview async tool orchestrator can stall on function calls; for reliable sub-second drawing & UI actions (with voice + barge-in too), use Live 1."
+                                        : isZh
+                                          ? "🎙️ 当前为 Duplex 1 纯语音全双工模式：直接对着麦克风说话（无需打字），AI 说话时可随时插嘴打断。"
+                                          : "🎙️ Duplex 1 is voice-only full-duplex: speak directly into your mic & interrupt anytime."}
                                 </div>
-                                {connState === "idle" && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleSelectModel(GEMINI_LIVE_1_MODEL)}
-                                        className="w-full rounded-lg border border-slate-900/10 bg-white py-1.5 text-[12px] font-medium text-slate-700 transition hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.05] dark:text-[#e2e8f0]"
-                                    >
-                                        {isZh ? "想同时支持打字和中文？切回「语音 + 打字 (live-1)」" : "Want typing too? Switch to Voice + Text (live-1)"}
-                                    </button>
-                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setModel(GEMINI_LIVE_1_MODEL);
+                                        if (connState === "connected" || connState === "connecting") {
+                                            void startLiveSession(apiKey, stageMode, GEMINI_LIVE_1_MODEL, transport);
+                                        }
+                                    }}
+                                    className="w-full rounded-lg border border-indigo-500/25 bg-white py-1.5 text-[12px] font-medium text-indigo-700 transition hover:border-indigo-500/45 hover:bg-indigo-50 dark:border-indigo-400/30 dark:bg-white/[0.06] dark:text-indigo-200 dark:hover:bg-white/[0.1]"
+                                >
+                                    {connState === "connected" || connState === "connecting"
+                                        ? isZh
+                                            ? "一键切到 Live 1（同样支持语音+打断，画画/清空秒响应）"
+                                            : "Switch to Live 1 (voice + barge-in + instant reliable tools)"
+                                        : isZh
+                                          ? "切回 Live 1（支持语音打断 + 打字 + 稳定工具调用）"
+                                          : "Switch to Live 1 (voice barge-in + text + reliable tools)"}
+                                </button>
                             </div>
                         ) : (
                             <div className="space-y-2">
