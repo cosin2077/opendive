@@ -1,6 +1,7 @@
 import type { Rect } from "@opendive/stream";
 import type { Locale } from "../../lib/docs";
 import type { StageMode } from "./presets";
+import type { ActiveBrushTip } from "./paint-engine";
 import type { CanvasEraseEffect } from "./sketch-engine";
 
 export interface Stroke {
@@ -55,6 +56,10 @@ export interface StageState {
     toastCount: number;
     toastUntil: number;
     strokes: Stroke[];
+    /** Composited multi-layer raster canvas from RasterPaintEngine (Live AI Painting Board). */
+    paintCanvas?: HTMLCanvasElement | null;
+    paintHasPixels?: boolean;
+    paintTip?: ActiveBrushTip | null;
     highlights: AiHighlight[];
     notes: AiStickyNote[];
     eraseEffects?: CanvasEraseEffect[];
@@ -346,35 +351,40 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
         return;
     }
 
-    // 2. Live Co-Draw Whiteboard
+    // 2. Live Co-Draw Raster Painting Board
     if (state.mode === "sketch") {
         ctx.fillStyle = state.isDark ? "#0b0d12" : "#ffffff";
         ctx.fillRect(0, 0, W, H);
         drawMicroGrid(ctx, W, H, state.isDark);
 
-        if (state.strokes.length === 0) {
+        const isEmpty = !state.paintHasPixels && state.strokes.length === 0;
+        if (isEmpty) {
             ctx.fillStyle = state.isDark ? "rgba(148,163,184,0.65)" : "rgba(100,116,139,0.75)";
             ctx.font = "500 15.5px Inter, 'PingFang SC', system-ui, sans-serif";
             ctx.textAlign = "center";
             ctx.fillText(
                 isZh
-                    ? "随手涂鸦，或直接命令 AI 画画 / 擦除改画（如「画一只鹈鹕骑自行车」）"
-                    : "Sketch freely — or tell AI to draw, erase & transform live (e.g. 'Draw a pelican on a bike')",
+                    ? "自由落笔绘画，或直接让 AI 用真实画笔与色彩陪你实时共创"
+                    : "Paint freely — or let AI paint live with real brushes, color washes & layers",
                 W / 2,
                 H / 2 - 8,
             );
             ctx.font = "12px 'JetBrains Mono', 'PingFang SC', monospace";
             ctx.fillText(
                 isZh
-                    ? "支持全双工语音半路打断 · 或点顶部「免 Key 演示」看鹈鹕秒变北极熊"
-                    : "Supports mid-draw full-duplex barge-in · or try the keyless Pelican → Polar Bear demo",
+                    ? "支持全双工语音半路打断 · 钢笔 / 柔光 / 水彩 / 涂抹 / 油漆桶 / 分层擦除"
+                    : "Full-duplex barge-in · Pen / Airbrush / Watercolor / Smudge / Bucket / Layers",
                 W / 2,
                 H / 2 + 20,
             );
             ctx.textAlign = "left";
         }
 
+        if (state.paintCanvas && state.paintHasPixels) {
+            ctx.drawImage(state.paintCanvas, 0, 0);
+        }
         drawStrokes(ctx, state.strokes, state.isDark, now);
+        drawActiveBrushTip(ctx, state.paintTip, now);
         drawEraseEffects(ctx, state.eraseEffects, now, isZh);
         drawAiAnnotations(ctx, state.highlights, state.notes, now, isZh);
         return;
@@ -711,6 +721,43 @@ function drawStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], isDark: b
         ctx.restore();
     }
 
+    ctx.restore();
+}
+
+function drawActiveBrushTip(ctx: CanvasRenderingContext2D, tip: ActiveBrushTip | null | undefined, now: number) {
+    if (!tip) return;
+    const pulse = 0.78 + 0.22 * Math.sin(now / 75);
+    const radius = Math.max(5, Math.min(36, tip.size / 2));
+    ctx.save();
+    ctx.translate(tip.x, tip.y);
+
+    // Outer brush footprint ring
+    ctx.strokeStyle = tip.brush === "eraser" ? "rgba(244, 63, 94, 0.85)" : `rgba(79, 70, 229, ${0.72 * pulse})`;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash(tip.brush === "soft" || tip.brush === "smudge" ? [3, 3] : []);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Active pigment dot
+    ctx.fillStyle = tip.brush === "eraser" ? "#fda4af" : tip.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Stylized angled brush handle
+    ctx.rotate(-0.72);
+    ctx.fillStyle = tip.brush === "eraser" ? "#e11d48" : "#4f46e5";
+    ctx.beginPath();
+    ctx.roundRect(radius + 3, -3.5, 22, 7, 3);
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
     ctx.restore();
 }
 

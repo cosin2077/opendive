@@ -59,13 +59,18 @@ import { sceneTools, type SceneStepTiming } from "./scene-tools";
 import { getDemoScript } from "./demo-scripts";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
-    atomicStrokeToCanvas,
+    PAINT_TOOLS,
+    parsePaintPaths,
+    RasterPaintEngine,
+    type BrushKind,
+    type LayerBlendMode,
+    type PaintStrokeCommand,
+} from "./paint-engine";
+import {
     computeStrokesBounds,
     listStrokeGroups,
-    parseSvgLayerToStrokes,
     resolveStrokeGroupName,
     shapeSpecToStroke,
-    SKETCH_TOOLS,
     SketchAnimationQueue,
     strokeIntersectsBox,
     summarizeCanvasGroups,
@@ -232,8 +237,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
     // --- Stage & OpenDive Perception State ---
     const [stageMode, setStageMode] = useState<StageMode>("hotel");
+    const [brushTool, setBrushTool] = useState<BrushKind | "bucket">("pen");
     const [brushColor, setBrushColor] = useState(BASE_COLORS[0]);
-    const [brushSize, setBrushSize] = useState(5);
+    const [brushSize, setBrushSize] = useState(6);
     const [maskEnabled, setMaskEnabled] = useState(false);
     const [maskRect, setMaskRect] = useState<Rect>(DEFAULT_MASK);
     const [draggingMask, setDraggingMask] = useState(false);
@@ -316,25 +322,75 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const subtitleFadeTimerRef = useRef<number | null>(null);
     const transcriptSourcesRef = useRef<Map<string, "user" | "model">>(new Map());
 
-    const strokesRef = useRef<Stroke[]>(makePresetSketch("rocket"));
+    const strokesRef = useRef<Stroke[]>([]);
     const highlightsRef = useRef<AiHighlight[]>([]);
     const notesRef = useRef<AiStickyNote[]>([]);
     const eraseEffectsRef = useRef<CanvasEraseEffect[]>([]);
-    const sketchAnimatorRef = useRef<SketchAnimationQueue | null>(null);
-    const syncSketchGroups = useCallback(() => {
-        setSketchGroups(listStrokeGroups(strokesRef.current));
+    const paintEngineRef = useRef<RasterPaintEngine | null>(null);
+    const getPaintEngine = useCallback((): RasterPaintEngine | null => {
+        if (typeof document === "undefined") return null;
+        if (!paintEngineRef.current) {
+            paintEngineRef.current = new RasterPaintEngine(() => {
+                streamRef.current?.markActive();
+            });
+        }
+        return paintEngineRef.current;
     }, []);
+    const syncSketchGroups = useCallback(() => {
+        const rasterLayers = paintEngineRef.current?.listLayerNames() ?? [];
+        const demoGroups = listStrokeGroups(strokesRef.current);
+        setSketchGroups([...new Set([...rasterLayers, ...demoGroups])]);
+    }, []);
+    const loadPresetIntoRaster = useCallback(
+        (kind: "rocket" | "diagram" | "wireframe") => {
+            const eng = getPaintEngine();
+            sketchAnimatorRef.current?.interrupt();
+            strokesRef.current = [];
+            eraseEffectsRef.current = [];
+            if (!eng) return;
+            eng.clearAll(false);
+            const preset = makePresetSketch(kind);
+            for (const s of preset) {
+                if (s.points.length > 0) {
+                    eng.paintStrokeImmediate(
+                        {
+                            layer: "sketch",
+                            brush: "pen",
+                            color: s.color,
+                            size: s.size,
+                            opacity: 1,
+                            alphaLock: false,
+                            points: s.points,
+                        },
+                        false,
+                    );
+                }
+            }
+            syncSketchGroups();
+            streamRef.current?.markActive();
+            streamRef.current?.requestKeyframe();
+        },
+        [getPaintEngine, syncSketchGroups],
+    );
+    const sketchAnimatorRef = useRef<SketchAnimationQueue | null>(null);
     if (!sketchAnimatorRef.current) {
         sketchAnimatorRef.current = new SketchAnimationQueue({
             onStrokeAdded: (stroke) => {
                 strokesRef.current = [...strokesRef.current, stroke];
-                setSketchGroups(listStrokeGroups(strokesRef.current));
+                syncSketchGroups();
             },
             onFrameDirty: () => {
                 streamRef.current?.markActive();
             },
         });
     }
+    useEffect(() => {
+        // Initialize starter raster sketch once on client mount
+        const eng = getPaintEngine();
+        if (eng && !eng.hasAnyPixels() && strokesRef.current.length === 0) {
+            loadPresetIntoRaster("rocket");
+        }
+    }, [getPaintEngine, loadPresetIntoRaster]);
     const videoElRef = useRef<HTMLVideoElement | null>(null);
     const mediaStreamRef = useRef<MediaStream | null>(null);
     const toastRef = useRef({ count: 0, until: 0 });
@@ -657,17 +713,19 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         return () => streamRef.current?.close();
     }, [effectiveMaskEnabled, maskRect, rebuildPerceptionStream]);
 
-    // Smooth 60 FPS paint loop while AI strokes are animating or eraser sweep FX are active
+    // Smooth 60 FPS paint loop while AI brushstrokes or eraser sweep FX are active
     useEffect(() => {
         let rafId = 0;
         const step = (now: number) => {
             const animator = sketchAnimatorRef.current;
             const activeAnim = animator ? animator.tick(now) : false;
+            const paintEng = paintEngineRef.current;
+            const activePaint = paintEng ? paintEng.tick() : false;
             const hasFx = eraseEffectsRef.current.length > 0;
             if (hasFx) {
                 eraseEffectsRef.current = eraseEffectsRef.current.filter((fx) => now - fx.startedAt < fx.durationMs);
             }
-            if ((activeAnim || hasFx) && stageModeRef.current === "sketch") {
+            if ((activeAnim || activePaint || hasFx) && stageModeRef.current === "sketch") {
                 const srcCanvas = srcCanvasRef.current;
                 const dispCanvas = displayCanvasRef.current;
                 const srcCtx = srcCanvas?.getContext("2d", { willReadFrequently: true });
@@ -685,6 +743,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             toastCount: toastRef.current.count,
                             toastUntil: toastRef.current.until,
                             strokes: strokesRef.current,
+                            paintCanvas: paintEng?.getCompositeCanvas() ?? null,
+                            paintHasPixels: paintEng?.hasAnyPixels() ?? false,
+                            paintTip: paintEng?.getActiveTip() ?? null,
                             highlights: highlightsRef.current,
                             notes: notesRef.current,
                             eraseEffects: eraseEffectsRef.current,
@@ -731,6 +792,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             if (eraseEffectsRef.current.length > 0) {
                 eraseEffectsRef.current = eraseEffectsRef.current.filter((fx) => now - fx.startedAt < fx.durationMs);
             }
+            const paintEng = paintEngineRef.current;
             if (stageModeRef.current !== "hotel" && stageModeRef.current !== "poster") drawSourceStage(
                 ctx,
                 {
@@ -742,6 +804,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     toastCount: toastRef.current.count,
                     toastUntil: toastRef.current.until,
                     strokes: strokesRef.current,
+                    paintCanvas: stageModeRef.current === "sketch" ? paintEng?.getCompositeCanvas() ?? null : null,
+                    paintHasPixels: stageModeRef.current === "sketch" ? paintEng?.hasAnyPixels() ?? false : false,
+                    paintTip: stageModeRef.current === "sketch" ? paintEng?.getActiveTip() ?? null : null,
                     highlights: highlightsRef.current,
                     notes: notesRef.current,
                     eraseEffects: eraseEffectsRef.current,
@@ -777,90 +842,277 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     // --- Execute Live AI Tools on Stage (with smart collision avoidance & deduplication!) ---
     const executeStudioTool = useCallback(
         (name: string, args: Record<string, unknown>): Record<string, unknown> => {
-            if (name === "draw_svg_layer") {
-                const grp = typeof args.group === "string" && args.group.trim() ? args.group.trim().toLowerCase().slice(0, 32) : "drawing";
-                const rawSvg = typeof args.svg === "string" ? args.svg : "";
-                const replace = args.replace === true;
-                const clearFirst = args.clearCanvas === true;
-                const parsed = parseSvgLayerToStrokes(rawSvg, grp);
-                if (parsed.length === 0) {
-                    const currentGroups = summarizeCanvasGroups([
-                        ...strokesRef.current,
-                        ...(sketchAnimatorRef.current?.peekQueued() ?? []),
-                    ]);
-                    pushLog("TOOL", "warn", `draw_svg_layer("${grp}") -> 0 valid SVG elements`);
+            if (name === "paint") {
+                const eng = getPaintEngine();
+                if (!eng) return { ok: false, error: "Canvas not mounted" };
+                const paths = parsePaintPaths(args.path);
+                if (paths.length === 0) {
                     return {
                         ok: false,
-                        error: "Could not parse any valid SVG elements from svg. Provide standard SVG elements (<path>, <circle>, <ellipse>, <rect>, <line>, <polygon>, <polyline>, <text>) inside viewBox 0 0 800 450.",
-                        canvasGroups: currentGroups,
+                        error: "Invalid path. Pass space-separated x,y coordinates in 800x450 px (e.g. '200,300 260,260 320,270'; separate multiple strokes with ';').",
+                        layers: eng.summarizeLayers(),
                     };
                 }
+                const rawBrush = String(args.brush ?? "pen").toLowerCase();
+                const brush: BrushKind =
+                    rawBrush === "soft" || rawBrush === "paint" || rawBrush === "smudge" || rawBrush === "eraser"
+                        ? rawBrush
+                        : "pen";
+                const color = typeof args.color === "string" && args.color.trim() ? args.color.trim() : "#1e293b";
+                const size = Math.max(2, Math.min(220, Number(args.size ?? 8) || 8));
+                const opacity = Math.max(0.05, Math.min(1, Number(args.opacity ?? 1) || 1));
+                const layer = typeof args.layer === "string" && args.layer.trim() ? args.layer.trim().toLowerCase().slice(0, 32) : "main";
+                const alphaLock = args.alphaLock === true;
+                const rawBlend = typeof args.blendMode === "string" ? args.blendMode.toLowerCase() : "";
+                const blendMode: LayerBlendMode | undefined =
+                    rawBlend === "multiply" || rawBlend === "screen" || rawBlend === "normal" ? rawBlend : undefined;
+                const zOrder = args.zOrder === "bottom" || args.zOrder === "top" ? args.zOrder : undefined;
+                const clearFirst = args.clearCanvas === true;
+
                 if (clearFirst) {
+                    eng.clearAll(true);
                     sketchAnimatorRef.current?.interrupt();
                     strokesRef.current = [];
                     highlightsRef.current = [];
                     notesRef.current = [];
                     eraseEffectsRef.current = [];
                     setAnnotationCount(0);
-                } else if (replace) {
-                    const allBefore = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
-                    const resolved = resolveStrokeGroupName(allBefore, grp) ?? grp;
-                    sketchAnimatorRef.current?.dropGroup(resolved);
-                    strokesRef.current = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() !== resolved);
                 }
-                sketchAnimatorRef.current?.enqueue(parsed, 95);
+                const cmds: PaintStrokeCommand[] = paths.map((points) => ({
+                    layer,
+                    brush,
+                    color,
+                    size,
+                    opacity,
+                    alphaLock,
+                    blendMode,
+                    zOrder,
+                    points,
+                }));
+                const queued = eng.enqueuePaintStrokes(cmds, true);
+                syncSketchGroups();
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
-                const allStrokes = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
-                const allGroups = listStrokeGroups(allStrokes);
-                setSketchGroups(allGroups);
+                const brushLbl: Record<BrushKind, [string, string]> = {
+                    pen: ["画笔", "Pen"],
+                    soft: ["柔光喷枪", "Airbrush"],
+                    paint: ["水彩厚涂", "Paint"],
+                    smudge: ["涂抹晕染", "Smudge"],
+                    eraser: ["橡皮擦", "Eraser"],
+                };
+                const [zhB, enB] = brushLbl[brush];
                 const summary = isZh
-                    ? `${clearFirst ? "清空并 " : ""}SVG 绘制「${grp}」（${parsed.length} 个图形元素）`
-                    : `${clearFirst ? "Cleared & " : ""}SVG layer "${grp}" (${parsed.length} elements)`;
+                    ? `${clearFirst ? "清空并 " : ""}${zhB}绘制「${layer}」（${queued} 笔）`
+                    : `${clearFirst ? "Cleared & " : ""}${enB} on "${layer}" (${queued} stroke${queued > 1 ? "s" : ""})`;
                 setMessages((prev) => [
                     ...prev,
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
-                pushLog("TOOL", "tool", `draw_svg_layer(group="${grp}", elements=${parsed.length}${clearFirst ? ", clearCanvas=true" : ""}${replace ? ", replace=true" : ""})`);
-                return {
-                    ok: true,
-                    group: grp,
-                    elements: parsed.length,
-                    canvasGroups: summarizeCanvasGroups(allStrokes),
-                };
+                pushLog("TOOL", "tool", `paint(brush="${brush}", layer="${layer}", strokes=${queued}, size=${size}${alphaLock ? ", alphaLock" : ""})`);
+                return { ok: true, layer, brush, strokes: queued, layers: eng.summarizeLayers() };
             }
-            if (name === "draw_stroke" || name === "draw_point" || name === "draw_line" || name === "draw_curve") {
-                const st = atomicStrokeToCanvas(name, args);
-                if (!st) {
-                    return {
-                        ok: false,
-                        error: `Invalid arguments for ${name}. Use 800x450 pixel coordinates (X: 0..800, Y: 0..450).`,
-                    };
+            if (name === "fill") {
+                const eng = getPaintEngine();
+                if (!eng) return { ok: false, error: "Canvas not mounted" };
+                const mode = String(args.mode ?? "bucket").toLowerCase();
+                const color = typeof args.color === "string" && args.color.trim() ? args.color.trim() : "#6366f1";
+                const opacity = Math.max(0.05, Math.min(1, Number(args.opacity ?? 1) || 1));
+                const layer = typeof args.layer === "string" && args.layer.trim() ? args.layer.trim().toLowerCase().slice(0, 32) : "color";
+                const clearFirst = args.clearCanvas === true;
+                if (clearFirst) {
+                    eng.clearAll(true);
+                    sketchAnimatorRef.current?.interrupt();
+                    strokesRef.current = [];
+                    highlightsRef.current = [];
+                    notesRef.current = [];
+                    eraseEffectsRef.current = [];
+                    setAnnotationCount(0);
                 }
-                const grp = st.group ?? "drawing";
-                sketchAnimatorRef.current?.enqueue([st], 90);
+                if (mode === "lasso") {
+                    const paths = parsePaintPaths(args.path);
+                    const pts = paths[0] ?? [];
+                    if (pts.length < 3) {
+                        return { ok: false, error: "fill(mode='lasso') requires at least 3 x,y points in path.", layers: eng.summarizeLayers() };
+                    }
+                    const feather = Math.max(0, Math.min(24, Number(args.feather ?? 0) || 0));
+                    const alphaLock = args.alphaLock === true;
+                    const rawBlend = typeof args.blendMode === "string" ? args.blendMode.toLowerCase() : "";
+                    const blendMode: LayerBlendMode | undefined =
+                        rawBlend === "multiply" || rawBlend === "screen" || rawBlend === "normal" ? rawBlend : undefined;
+                    const zOrder = args.zOrder === "bottom" || args.zOrder === "top" ? args.zOrder : undefined;
+                    const res = eng.lassoFill({ points: pts, color, opacity, feather, layer, alphaLock, blendMode, zOrder });
+                    syncSketchGroups();
+                    streamRef.current?.markActive();
+                    streamRef.current?.requestKeyframe();
+                    const summary = isZh
+                        ? `${clearFirst ? "清空并 " : ""}自由铺色「${res.layer}」`
+                        : `${clearFirst ? "Cleared & " : ""}Lasso wash on "${res.layer}"`;
+                    setMessages((prev) => [
+                        ...prev,
+                        { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                    ]);
+                    pushLog("TOOL", "tool", `fill(lasso, layer="${res.layer}", color=${color}, feather=${feather})`);
+                    return { ok: res.ok, layer: res.layer, layers: eng.summarizeLayers() };
+                }
+                const fx = Number(args.x ?? STAGE_W / 2);
+                const fy = Number(args.y ?? STAGE_H / 2);
+                const res = eng.bucketFill({ x: fx, y: fy, color, opacity, layer });
+                syncSketchGroups();
                 streamRef.current?.markActive();
                 streamRef.current?.requestKeyframe();
-                const allStrokes = [...strokesRef.current, ...(sketchAnimatorRef.current?.peekQueued() ?? [])];
-                setSketchGroups(listStrokeGroups(allStrokes));
-                const kind = name === "draw_stroke" ? String(args.kind ?? "line") : name.replace("draw_", "");
-                const labelMap: Record<string, [string, string]> = {
-                    point: ["画点", "Point"],
-                    line: ["画直线", "Line"],
-                    curve: ["画曲线", "Curve"],
-                };
-                const [zhLbl, enLbl] = labelMap[kind] ?? ["落笔", "Stroke"];
-                const summary = isZh ? `${zhLbl}（${grp}）` : `${enLbl} (${grp})`;
+                const summary = isZh
+                    ? `油漆桶填色「${res.layer}」（${Math.round(fx)},${Math.round(fy)}）`
+                    : `Bucket fill "${res.layer}" at (${Math.round(fx)},${Math.round(fy)})`;
                 setMessages((prev) => [
                     ...prev,
                     { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
                 ]);
-                pushLog("TOOL", "tool", `${name}(kind="${kind}", group="${grp}")`);
-                return { ok: true, group: grp, canvasGroups: summarizeCanvasGroups(allStrokes) };
+                pushLog("TOOL", "tool", `fill(bucket, ${Math.round(fx)},${Math.round(fy)}, layer="${res.layer}", px=${res.filledPixels})`);
+                return { ok: res.ok, layer: res.layer, filledPixels: res.filledPixels, layers: eng.summarizeLayers() };
+            }
+            if (name === "canvas_tool") {
+                const eng = getPaintEngine();
+                if (!eng) return { ok: false, error: "Canvas not mounted" };
+                const action = String(args.action ?? "list_layers").toLowerCase();
+                if (action === "pick_color") {
+                    const px = Number(args.x ?? STAGE_W / 2);
+                    const py = Number(args.y ?? STAGE_H / 2);
+                    const paper = isDarkThemeRef.current ? "#0b0d12" : "#ffffff";
+                    const hex = eng.pickColor(px, py, paper);
+                    pushLog("TOOL", "tool", `pick_color(${Math.round(px)},${Math.round(py)}) -> ${hex}`);
+                    return { ok: true, x: Math.round(px), y: Math.round(py), color: hex };
+                }
+                const layers = eng.summarizeLayers();
+                pushLog("TOOL", "tool", `list_layers() -> [${layers.map((l) => l.layer).join(", ")}]`);
+                return { ok: true, layers };
             }
             if (name === "erase") {
                 const mode = String(args.mode ?? "clear").toLowerCase();
-                if (mode === "group") return executeStudioTool("erase_group", args);
+                const eng = paintEngineRef.current;
+                const useRaster = Boolean(eng && (eng.hasAnyPixels() || strokesRef.current.length === 0));
+                if (useRaster && eng) {
+                    if (mode === "clear") {
+                        eng.clearAll(true);
+                        sketchAnimatorRef.current?.interrupt();
+                        strokesRef.current = [];
+                        highlightsRef.current = [];
+                        notesRef.current = [];
+                        eraseEffectsRef.current = [];
+                        setAnnotationCount(0);
+                        syncSketchGroups();
+                        streamRef.current?.markActive();
+                        streamRef.current?.requestKeyframe();
+                        const summary = isZh ? "已清空整个画布" : "Cleared the canvas";
+                        setMessages((prev) => [
+                            ...prev,
+                            { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                        ]);
+                        pushLog("TOOL", "tool", "erase(clear)");
+                        return { ok: true, layers: [] };
+                    }
+                    if (mode === "layer" || mode === "group") {
+                        const rawTarget = String(args.layer ?? args.group ?? "").trim();
+                        const res = eng.eraseLayer(rawTarget);
+                        if (!res.ok) {
+                            const layers = eng.summarizeLayers();
+                            const avail = layers.map((l) => l.layer).join(", ") || "none";
+                            const summary = isZh
+                                ? `未找到「${rawTarget}」图层（当前可用：${avail}）`
+                                : `Layer "${rawTarget}" not found (available: ${avail})`;
+                            setMessages((prev) => [
+                                ...prev,
+                                { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                            ]);
+                            pushLog("TOOL", "warn", `erase(layer="${rawTarget}") -> not found; available=[${avail}]`);
+                            return {
+                                ok: false,
+                                error: `Layer "${rawTarget}" not found. Call erase(mode="layer") with an exact layer name from layers, or erase(mode="region") with 800x450 coordinates.`,
+                                layers,
+                            };
+                        }
+                        if (res.erasedBbox) {
+                            eraseEffectsRef.current = [
+                                ...eraseEffectsRef.current.slice(-2),
+                                {
+                                    id: `erase_${Date.now()}`,
+                                    ...res.erasedBbox,
+                                    label: res.layer!,
+                                    startedAt: performance.now(),
+                                    durationMs: 760,
+                                },
+                            ];
+                        }
+                        syncSketchGroups();
+                        streamRef.current?.markActive();
+                        streamRef.current?.requestKeyframe();
+                        const summary = isZh
+                            ? `已擦除「${res.layer}」图层（保留其余图层）`
+                            : `Erased layer "${res.layer}" (other layers kept)`;
+                        setMessages((prev) => [
+                            ...prev,
+                            { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                        ]);
+                        pushLog("TOOL", "tool", `erase(layer="${res.layer}")`);
+                        return { ok: true, layer: res.layer, erasedBbox: res.erasedBbox, layers: eng.summarizeLayers() };
+                    }
+                    if (mode === "region") {
+                        const rx = Math.max(0, Math.min(STAGE_W, Number(args.x ?? 0)));
+                        const ry = Math.max(0, Math.min(STAGE_H, Number(args.y ?? 0)));
+                        const rw = Math.max(12, Math.min(STAGE_W, Number(args.width ?? 160)));
+                        const rh = Math.max(12, Math.min(STAGE_H, Number(args.height ?? 160)));
+                        const targetLayer = typeof args.layer === "string" && args.layer.trim() ? args.layer.trim() : undefined;
+                        const res = eng.eraseRegion({ x: rx, y: ry, width: rw, height: rh, layer: targetLayer });
+                        eraseEffectsRef.current = [
+                            ...eraseEffectsRef.current.slice(-2),
+                            {
+                                id: `erase_r_${Date.now()}`,
+                                x: rx,
+                                y: ry,
+                                width: rw,
+                                height: rh,
+                                label: targetLayer ?? (isZh ? "局部区域" : "region"),
+                                startedAt: performance.now(),
+                                durationMs: 700,
+                            },
+                        ];
+                        syncSketchGroups();
+                        streamRef.current?.markActive();
+                        streamRef.current?.requestKeyframe();
+                        const layers = eng.summarizeLayers();
+                        const summary = isZh
+                            ? `已擦除指定区域（清除 ${res.clearedPixels} 像素）`
+                            : `Erased region (${res.clearedPixels} px cleared)`;
+                        setMessages((prev) => [
+                            ...prev,
+                            { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                        ]);
+                        pushLog("TOOL", "tool", `erase(region) -> clearedPx=${res.clearedPixels}`);
+                        if (!res.ok) {
+                            return {
+                                ok: false,
+                                clearedPixels: 0,
+                                error: "No painted pixels inside that box. Check layers bboxes or the 800x450 ruler and retry.",
+                                layers,
+                            };
+                        }
+                        return { ok: true, clearedPixels: res.clearedPixels, layers };
+                    }
+                    if (mode === "undo") {
+                        const count = Math.max(1, Math.min(20, Math.round(Number(args.count ?? 1))));
+                        const undone = eng.undo(count);
+                        syncSketchGroups();
+                        streamRef.current?.markActive();
+                        streamRef.current?.requestKeyframe();
+                        const summary = isZh ? `已撤销最近 ${undone} 步绘制` : `Undid last ${undone} paint step(s)`;
+                        setMessages((prev) => [
+                            ...prev,
+                            { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                        ]);
+                        pushLog("TOOL", "tool", `erase(undo=${count}) -> undone=${undone}`);
+                        return { ok: undone > 0, undone, layers: eng.summarizeLayers() };
+                    }
+                }
+                if (mode === "group" || mode === "layer") return executeStudioTool("erase_group", { ...args, group: args.group ?? args.layer });
                 if (mode === "region") return executeStudioTool("erase_region", args);
                 if (mode === "undo") return executeStudioTool("undo_strokes", args);
                 return executeStudioTool("clear_canvas", args);
@@ -1202,7 +1454,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             }
             return { error: `Unknown tool: ${name}` };
         },
-        [isZh, pushLog],
+        [getPaintEngine, isZh, pushLog, syncSketchGroups],
     );
 
     // --- Flush queued WebAudio PCM playback immediately (barge-in / stop / mute) ---
@@ -1225,7 +1477,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     // --- Unified Barge-In Handler (WebRTC + WebSocket, Live 1 + Duplex 1) ---
     const handleBargeIn = useCallback(() => {
         webDriver.current?.cancel();
-        const droppedStrokes = sketchAnimatorRef.current?.interrupt() ?? 0;
+        const droppedStrokes = (sketchAnimatorRef.current?.interrupt() ?? 0) + (paintEngineRef.current?.interrupt() ?? 0);
         flushPcmQueue();
         const interruptedId = activeModelMsgIdRef.current;
         activeModelMsgIdRef.current = null;
@@ -1657,13 +1909,13 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
             const exp = EXPERIENCES[targetMode];
             const web = targetMode === "hotel" || targetMode === "poster";
-            const tools = web ? sceneTools : targetMode === "sketch" ? SKETCH_TOOLS : STUDIO_TOOLS;
+            const tools = web ? sceneTools : targetMode === "sketch" ? PAINT_TOOLS : STUDIO_TOOLS;
             const seen = new Set<string>();
             const execute = async (id: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
                 if (connectSeqRef.current !== mySeq) return { error: "Inactive session" };
                 if (!web) {
                     const res = executeStudioTool(name, args);
-                    // Push updated canvas frames after drawing/erasing so Gemini sees both early & completed SVG layers
+                    // Push updated canvas frames after painting/erasing so Gemini sees both early & finished brushstrokes
                     const triggerSync = () => {
                         if (connectSeqRef.current !== mySeq) return;
                         if (pushWsFrameRef.current) pushWsFrameRef.current(true);
@@ -1672,9 +1924,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             repaintWebRtcRef.current?.();
                         }
                     };
-                    window.setTimeout(triggerSync, 300);
-                    if (name === "draw_svg_layer") {
-                        window.setTimeout(triggerSync, 1350);
+                    window.setTimeout(triggerSync, 260);
+                    if (name === "paint" || name === "fill") {
+                        window.setTimeout(triggerSync, 1150);
                     }
                     return res;
                 }
@@ -1857,8 +2109,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                         const a = (msg.arguments || {}) as Record<string, unknown>;
                         if (n === "clear_canvas" || (n === "erase" && String(a.mode ?? "clear").toLowerCase() === "clear")) return 0;
                         if (n === "erase" || n === "erase_group" || n === "erase_region" || n === "undo_strokes") return 1;
-                        if (n === "draw_svg_layer" && a.clearCanvas === true) return 2;
-                        if (n === "draw_svg_layer" || n === "draw_stroke" || n === "draw_batch" || n === "draw_shape") return 3;
+                        if ((n === "paint" || n === "fill") && a.clearCanvas === true) return 2;
+                        if (n === "fill" || n === "paint" || n === "draw_batch" || n === "draw_shape") return 3;
                         return 4;
                     };
 
@@ -2107,8 +2359,8 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     const wsSketchPriority = (name: string, args: Record<string, unknown>): number => {
                         if (name === "clear_canvas" || (name === "erase" && String(args.mode ?? "clear").toLowerCase() === "clear")) return 0;
                         if (name === "erase" || name === "erase_group" || name === "erase_region" || name === "undo_strokes") return 1;
-                        if (name === "draw_svg_layer" && args.clearCanvas === true) return 2;
-                        if (name === "draw_svg_layer" || name === "draw_stroke" || name === "draw_batch" || name === "draw_shape") return 3;
+                        if ((name === "paint" || name === "fill") && args.clearCanvas === true) return 2;
+                        if (name === "fill" || name === "paint" || name === "draw_batch" || name === "draw_shape") return 3;
                         return 4;
                     };
                     const flushWsSketchBurst = async () => {
@@ -2326,6 +2578,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setShowRoiBox(false);
             } else if (targetMode === "sketch") {
                 sketchAnimatorRef.current?.interrupt();
+                paintEngineRef.current?.clearAll(false);
                 strokesRef.current = [];
                 eraseEffectsRef.current = [];
                 setSketchGroups([]);
@@ -2533,10 +2786,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setOverlayGrid(false);
                 setShowRoiBox(false);
             } else if (nextMode === "sketch") {
-                sketchAnimatorRef.current?.interrupt();
-                strokesRef.current = makePresetSketch("rocket");
-                eraseEffectsRef.current = [];
-                syncSketchGroups();
+                loadPresetIntoRaster("rocket");
                 setMaskEnabled(false);
             } else if (nextMode === "dashboard") {
                 strokesRef.current = [];
@@ -2737,13 +2987,26 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         }
 
         if (stageMode === "sketch") {
-            dragRef.current = { kind: "draw" };
-            strokesRef.current = [
-                ...strokesRef.current,
-                { author: "user", group: "user", color: brushColor, size: brushSize, points: [pt] },
-            ];
-            syncSketchGroups();
-            streamRef.current?.markActive();
+            const eng = getPaintEngine();
+            if (eng) {
+                if (brushTool === "bucket") {
+                    eng.bucketFill({ x: pt.x, y: pt.y, color: brushColor, layer: "user" });
+                    syncSketchGroups();
+                    streamRef.current?.markActive();
+                    streamRef.current?.requestKeyframe();
+                    return;
+                }
+                dragRef.current = { kind: "draw" };
+                eng.beginUserStroke(pt, {
+                    brush: brushTool,
+                    color: brushColor,
+                    size: brushSize,
+                    opacity: brushTool === "soft" ? 0.55 : brushTool === "paint" ? 0.72 : 1,
+                    layer: "user",
+                });
+                syncSketchGroups();
+                streamRef.current?.markActive();
+            }
         }
     };
 
@@ -2770,11 +3033,14 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
             setMaskRect({ ...maskRect, x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) });
             return;
         }
-        const cur = strokesRef.current[strokesRef.current.length - 1];
-        if (cur) cur.points.push(pt);
+        paintEngineRef.current?.moveUserStroke(pt);
     };
 
     const handlePointerUp = () => {
+        if (dragRef.current?.kind === "draw") {
+            paintEngineRef.current?.endUserStroke();
+            syncSketchGroups();
+        }
         dragRef.current = null;
         setDraggingMask(false);
     };
@@ -3465,6 +3731,31 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {stageMode === "sketch" && (
                                     <>
+                                        <div className="flex items-center gap-0.5 rounded-lg border border-slate-900/10 bg-white p-0.5 dark:border-white/10 dark:bg-[#12141a]">
+                                            {(
+                                                [
+                                                    { id: "pen" as const, zh: "钢笔", en: "Pen" },
+                                                    { id: "soft" as const, zh: "柔光", en: "Soft" },
+                                                    { id: "paint" as const, zh: "水彩", en: "Paint" },
+                                                    { id: "smudge" as const, zh: "涂抹", en: "Smudge" },
+                                                    { id: "bucket" as const, zh: "填色", en: "Fill" },
+                                                    { id: "eraser" as const, zh: "橡皮", en: "Erase" },
+                                                ] as const
+                                            ).map((b) => (
+                                                <button
+                                                    key={b.id}
+                                                    type="button"
+                                                    onClick={() => setBrushTool(b.id)}
+                                                    className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition ${
+                                                        brushTool === b.id
+                                                            ? "bg-indigo-600 text-white shadow-xs"
+                                                            : "text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#cbd5e1] dark:hover:bg-white/[0.08] dark:hover:text-white"
+                                                    }`}
+                                                >
+                                                    {isZh ? b.zh : b.en}
+                                                </button>
+                                            ))}
+                                        </div>
                                         <div className="flex items-center gap-1 rounded-lg border border-slate-900/10 bg-white px-2 py-1 dark:border-white/10 dark:bg-[#12141a]">
                                             {paletteColors.map((c) => (
                                                 <button
@@ -3479,20 +3770,32 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 />
                                             ))}
                                             <input
+                                                type="color"
+                                                value={brushColor}
+                                                onChange={(e) => setBrushColor(e.target.value)}
+                                                title={isZh ? "自定义任意颜色" : "Pick any color"}
+                                                className="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0"
+                                                aria-label="Custom color"
+                                            />
+                                            <input
                                                 type="range"
                                                 min={2}
-                                                max={12}
+                                                max={48}
                                                 value={brushSize}
                                                 onChange={(e) => setBrushSize(Number(e.target.value))}
-                                                className="ml-1 w-11 accent-indigo-500"
+                                                className="ml-1 w-12 accent-indigo-500"
                                                 aria-label="Brush size"
                                             />
                                         </div>
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                sketchAnimatorRef.current?.interrupt();
-                                                strokesRef.current = strokesRef.current.slice(0, -1);
+                                                if (paintEngineRef.current?.hasAnyPixels()) {
+                                                    paintEngineRef.current.undo(1);
+                                                } else {
+                                                    sketchAnimatorRef.current?.interrupt();
+                                                    strokesRef.current = strokesRef.current.slice(0, -1);
+                                                }
                                                 syncSketchGroups();
                                                 streamRef.current?.markActive();
                                             }}
@@ -3504,6 +3807,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             type="button"
                                             onClick={() => {
                                                 sketchAnimatorRef.current?.interrupt();
+                                                paintEngineRef.current?.clearAll(true);
                                                 strokesRef.current = [];
                                                 eraseEffectsRef.current = [];
                                                 setSketchGroups([]);
@@ -3523,13 +3827,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                             <button
                                                 key={p.k}
                                                 type="button"
-                                                onClick={() => {
-                                                    sketchAnimatorRef.current?.interrupt();
-                                                    strokesRef.current = makePresetSketch(p.k);
-                                                    eraseEffectsRef.current = [];
-                                                    syncSketchGroups();
-                                                    streamRef.current?.markActive();
-                                                }}
+                                                onClick={() => loadPresetIntoRaster(p.k)}
                                                 className="min-h-[32px] rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white sm:min-h-0"
                                             >
                                                 {isZh ? p.zh : p.en}
@@ -3541,12 +3839,12 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                     focusMode ? "border-white/15" : "border-slate-900/10 dark:border-white/10"
                                                 }`}
                                             >
-                                                {sketchGroups.slice(0, 4).map((grp) => (
+                                                {sketchGroups.slice(0, 5).map((grp) => (
                                                     <button
                                                         key={grp}
                                                         type="button"
-                                                        onClick={() => executeStudioTool("erase_group", { group: grp })}
-                                                        title={isZh ? `点击擦除「${grp}」图层` : `Click to erase "${grp}" group`}
+                                                        onClick={() => executeStudioTool("erase", { mode: "layer", layer: grp })}
+                                                        title={isZh ? `点击擦除「${grp}」图层` : `Click to erase "${grp}" layer`}
                                                         className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition ${
                                                             focusMode
                                                                 ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-100 hover:border-rose-400/60 hover:bg-rose-500/25 hover:text-rose-100"
