@@ -59,6 +59,16 @@ import { sceneTools, type SceneStepTiming } from "./scene-tools";
 import { getDemoScript } from "./demo-scripts";
 import { EXPERIENCES, getLocalizedSteps, STUDIO_TOOLS, type StageMode } from "./presets";
 import {
+    computeStrokesBounds,
+    listStrokeGroups,
+    shapeSpecToStroke,
+    SKETCH_TOOLS,
+    SketchAnimationQueue,
+    strokeIntersectsBox,
+    type CanvasEraseEffect,
+    type SketchShapeSpec,
+} from "./sketch-engine";
+import {
     drawCoordinateRuler,
     drawHudOverlays,
     drawSourceStage,
@@ -230,6 +240,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const [statusHealthy, setStatusHealthy] = useState(false);
     const [mediaActive, setMediaActive] = useState<StageMode | null>(null);
     const [annotationCount, setAnnotationCount] = useState(0);
+    const [sketchGroups, setSketchGroups] = useState<string[]>([]);
 
     // --- Live Connection, Conversation & Telemetry ---
     const [connState, setConnState] = useState<"idle" | "connecting" | "connected">("idle");
@@ -304,6 +315,22 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     const strokesRef = useRef<Stroke[]>(makePresetSketch("rocket"));
     const highlightsRef = useRef<AiHighlight[]>([]);
     const notesRef = useRef<AiStickyNote[]>([]);
+    const eraseEffectsRef = useRef<CanvasEraseEffect[]>([]);
+    const sketchAnimatorRef = useRef<SketchAnimationQueue | null>(null);
+    const syncSketchGroups = useCallback(() => {
+        setSketchGroups(listStrokeGroups(strokesRef.current));
+    }, []);
+    if (!sketchAnimatorRef.current) {
+        sketchAnimatorRef.current = new SketchAnimationQueue({
+            onStrokeAdded: (stroke) => {
+                strokesRef.current = [...strokesRef.current, stroke];
+                setSketchGroups(listStrokeGroups(strokesRef.current));
+            },
+            onFrameDirty: () => {
+                streamRef.current?.markActive();
+            },
+        });
+    }
     const videoElRef = useRef<HTMLVideoElement | null>(null);
     const mediaStreamRef = useRef<MediaStream | null>(null);
     const toastRef = useRef({ count: 0, until: 0 });
@@ -386,6 +413,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         (exitFocus = false) => {
             demoRunIdRef.current += 1;
             webDriver.current?.cancel();
+            sketchAnimatorRef.current?.interrupt();
             setDemoState("idle");
             setDemoStepInfo(null);
             setDuplexPhase("idle");
@@ -614,6 +642,65 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         return () => streamRef.current?.close();
     }, [effectiveMaskEnabled, maskRect, rebuildPerceptionStream]);
 
+    // Smooth 60 FPS paint loop while AI strokes are animating or eraser sweep FX are active
+    useEffect(() => {
+        let rafId = 0;
+        const step = (now: number) => {
+            const animator = sketchAnimatorRef.current;
+            const activeAnim = animator ? animator.tick(now) : false;
+            const hasFx = eraseEffectsRef.current.length > 0;
+            if (hasFx) {
+                eraseEffectsRef.current = eraseEffectsRef.current.filter((fx) => now - fx.startedAt < fx.durationMs);
+            }
+            if ((activeAnim || hasFx) && stageModeRef.current === "sketch") {
+                const srcCanvas = srcCanvasRef.current;
+                const dispCanvas = displayCanvasRef.current;
+                const srcCtx = srcCanvas?.getContext("2d", { willReadFrequently: true });
+                const dispCtx = dispCanvas?.getContext("2d");
+                if (srcCtx && dispCtx) {
+                    const isDark = document.documentElement.classList.contains("dark");
+                    drawSourceStage(
+                        srcCtx,
+                        {
+                            mode: "sketch",
+                            locale,
+                            isDark,
+                            statusHealthy: statusHealthyRef.current,
+                            caretEnabled: true,
+                            toastCount: toastRef.current.count,
+                            toastUntil: toastRef.current.until,
+                            strokes: strokesRef.current,
+                            highlights: highlightsRef.current,
+                            notes: notesRef.current,
+                            eraseEffects: eraseEffectsRef.current,
+                            videoEl: null,
+                            mirrorCamera: true,
+                        },
+                        now,
+                    );
+                    dispCtx.drawImage(srcCanvas!, 0, 0);
+                    if (overlayGridRef.current) {
+                        drawCoordinateRuler(dispCtx, {
+                            isDarkSurface: isDark,
+                            maskEnabled: effectiveMaskRef.current,
+                            maskRect: maskRectRef.current,
+                        });
+                    }
+                    drawHudOverlays(dispCtx, {
+                        locale,
+                        maskEnabled: effectiveMaskRef.current,
+                        maskRect: maskRectRef.current,
+                        showRoi: showRoiRef.current,
+                        lastChanged: undefined,
+                    });
+                }
+            }
+            rafId = window.requestAnimationFrame(step);
+        };
+        rafId = window.requestAnimationFrame(step);
+        return () => window.cancelAnimationFrame(rafId);
+    }, [locale]);
+
     // Continuous 120ms source capture -> OpenDive chromatic diff loop
     useEffect(() => {
         const timer = window.setInterval(() => {
@@ -625,6 +712,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
             const now = performance.now();
             const isDark = document.documentElement.classList.contains("dark");
+            if (eraseEffectsRef.current.length > 0) {
+                eraseEffectsRef.current = eraseEffectsRef.current.filter((fx) => now - fx.startedAt < fx.durationMs);
+            }
             if (stageModeRef.current !== "hotel" && stageModeRef.current !== "poster") drawSourceStage(
                 ctx,
                 {
@@ -638,6 +728,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     strokes: strokesRef.current,
                     highlights: highlightsRef.current,
                     notes: notesRef.current,
+                    eraseEffects: eraseEffectsRef.current,
                     videoEl: videoElRef.current,
                     mirrorCamera: true,
                 },
@@ -670,6 +761,140 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     // --- Execute Live AI Tools on Stage (with smart collision avoidance & deduplication!) ---
     const executeStudioTool = useCallback(
         (name: string, args: Record<string, unknown>): Record<string, unknown> => {
+            if (name === "draw_batch" || name === "draw_shape") {
+                const rawGroup = typeof args.group === "string" && args.group.trim() ? args.group.trim().toLowerCase() : "drawing";
+                const rawItems: SketchShapeSpec[] =
+                    name === "draw_batch" && Array.isArray(args.items)
+                        ? (args.items as SketchShapeSpec[]).slice(0, 28)
+                        : [args as unknown as SketchShapeSpec];
+                const built: Stroke[] = [];
+                for (const spec of rawItems) {
+                    const st = shapeSpecToStroke(spec, rawGroup);
+                    if (st) built.push(st);
+                }
+                if (built.length === 0) {
+                    return { error: "No valid shapes supplied. Pass kind + coordinates (0..1000)." };
+                }
+                sketchAnimatorRef.current?.enqueue(built, built.length > 10 ? 115 : 145);
+                streamRef.current?.markActive();
+                const allGroups = [...new Set([...listStrokeGroups(strokesRef.current), rawGroup])];
+                setSketchGroups(allGroups);
+                const summary = isZh
+                    ? `正在画布绘制「${rawGroup}」（${built.length} 笔）`
+                    : `Drawing "${rawGroup}" (${built.length} strokes)`;
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", `${name}(group="${rawGroup}", strokes=${built.length})`);
+                return { ok: true, group: rawGroup, drawn: built.length, groups: allGroups };
+            }
+            if (name === "erase_group") {
+                const targetGroup = String(args.group ?? "").trim().toLowerCase();
+                if (!targetGroup) return { error: "Missing group name to erase" };
+                sketchAnimatorRef.current?.interrupt();
+                const matching = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() === targetGroup);
+                const bounds = computeStrokesBounds(matching);
+                if (bounds) {
+                    eraseEffectsRef.current = [
+                        ...eraseEffectsRef.current.slice(-2),
+                        {
+                            id: `erase_${Date.now()}`,
+                            ...bounds,
+                            label: targetGroup,
+                            startedAt: performance.now(),
+                            durationMs: 760,
+                        },
+                    ];
+                }
+                const remaining = strokesRef.current.filter((s) => (s.group ?? "").toLowerCase() !== targetGroup);
+                const removed = strokesRef.current.length - remaining.length;
+                strokesRef.current = remaining;
+                const groupsLeft = listStrokeGroups(remaining);
+                setSketchGroups(groupsLeft);
+                streamRef.current?.markActive();
+                const summary =
+                    removed > 0
+                        ? isZh
+                            ? `已精准擦除「${targetGroup}」（移除 ${removed} 笔，保留其余图层）`
+                            : `Erased "${targetGroup}" (${removed} strokes removed; other layers kept)`
+                        : isZh
+                          ? `画布上未找到「${targetGroup}」分组`
+                          : `No strokes found in group "${targetGroup}"`;
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", `erase_group("${targetGroup}") -> removed=${removed}`);
+                return { ok: true, group: targetGroup, removed, remainingGroups: groupsLeft };
+            }
+            if (name === "erase_region") {
+                sketchAnimatorRef.current?.interrupt();
+                const rx = (Math.max(0, Math.min(1000, Number(args.x ?? 0))) / 1000) * STAGE_W;
+                const ry = (Math.max(0, Math.min(1000, Number(args.y ?? 0))) / 1000) * STAGE_H;
+                const rw = (Math.max(20, Math.min(1000, Number(args.width ?? 200))) / 1000) * STAGE_W;
+                const rh = (Math.max(20, Math.min(1000, Number(args.height ?? 200))) / 1000) * STAGE_H;
+                const box = { x: rx, y: ry, width: rw, height: rh };
+                eraseEffectsRef.current = [
+                    ...eraseEffectsRef.current.slice(-2),
+                    {
+                        id: `erase_r_${Date.now()}`,
+                        ...box,
+                        label: isZh ? "局部区域" : "region",
+                        startedAt: performance.now(),
+                        durationMs: 720,
+                    },
+                ];
+                const before = strokesRef.current.length;
+                strokesRef.current = strokesRef.current.filter((s) => !strokeIntersectsBox(s, box));
+                const removed = before - strokesRef.current.length;
+                const groupsLeft = listStrokeGroups(strokesRef.current);
+                setSketchGroups(groupsLeft);
+                streamRef.current?.markActive();
+                const summary = isZh
+                    ? `已擦除指定区域（清除 ${removed} 笔）`
+                    : `Erased region (${removed} strokes removed)`;
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", `erase_region() -> removed=${removed}`);
+                return { ok: true, removed, remainingGroups: groupsLeft };
+            }
+            if (name === "undo_strokes") {
+                sketchAnimatorRef.current?.interrupt();
+                const count = Math.max(1, Math.min(30, Math.round(Number(args.count ?? 1))));
+                const before = strokesRef.current.length;
+                strokesRef.current = strokesRef.current.slice(0, Math.max(0, before - count));
+                const removed = before - strokesRef.current.length;
+                const groupsLeft = listStrokeGroups(strokesRef.current);
+                setSketchGroups(groupsLeft);
+                streamRef.current?.markActive();
+                const summary = isZh ? `已撤销最近 ${removed} 笔` : `Undid last ${removed} stroke(s)`;
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", `undo_strokes(${count}) -> removed=${removed}`);
+                return { ok: true, removed, remainingStrokes: strokesRef.current.length, remainingGroups: groupsLeft };
+            }
+            if (name === "clear_canvas") {
+                sketchAnimatorRef.current?.interrupt();
+                strokesRef.current = [];
+                highlightsRef.current = [];
+                notesRef.current = [];
+                eraseEffectsRef.current = [];
+                setAnnotationCount(0);
+                setSketchGroups([]);
+                streamRef.current?.markActive();
+                const summary = isZh ? "已清空整个画布" : "Cleared the canvas";
+                setMessages((prev) => [
+                    ...prev,
+                    { id: `tool_${Date.now()}_${Math.random()}`, role: "tool", toolName: name, text: summary, time: nowStamp() },
+                ]);
+                pushLog("TOOL", "tool", "clear_canvas()");
+                return { ok: true };
+            }
             if (name === "set_status_alert") {
                 const healthy = args.state === "healthy";
                 setStatusHealthy(healthy);
@@ -778,6 +1003,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
     // --- Unified Barge-In Handler (WebRTC + WebSocket, Live 1 + Duplex 1) ---
     const handleBargeIn = useCallback(() => {
         webDriver.current?.cancel();
+        const droppedStrokes = sketchAnimatorRef.current?.interrupt() ?? 0;
         flushPcmQueue();
         const interruptedId = activeModelMsgIdRef.current;
         activeModelMsgIdRef.current = null;
@@ -795,7 +1021,22 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
         setAiLevel(0);
         setLiveSubtitle((prev) => (prev?.source === "model" ? null : prev));
         setDuplexPhase("interrupted");
-        pushLog("BARGE-IN", "warn", isZh ? "⚡ 已即时打断 AI 语音并清空播放缓冲" : "⚡ Barge-in — audio queue flushed");
+        if (droppedStrokes > 0) {
+            streamRef.current?.requestKeyframe();
+            pushWsFrameRef.current?.(true);
+            repaintWebRtcRef.current?.();
+        }
+        pushLog(
+            "BARGE-IN",
+            "warn",
+            droppedStrokes > 0
+                ? isZh
+                    ? `⚡ 已即时打断语音与作画（中断剩余 ${droppedStrokes} 笔）`
+                    : `⚡ Barge-in — flushed audio & halted ${droppedStrokes} queued strokes`
+                : isZh
+                  ? "⚡ 已即时打断 AI 语音并清空播放缓冲"
+                  : "⚡ Barge-in — audio queue flushed",
+        );
         if (bargeInTimerRef.current !== null) window.clearTimeout(bargeInTimerRef.current);
         bargeInTimerRef.current = window.setTimeout(() => {
             setDuplexPhase((cur) => (cur === "interrupted" ? "listening" : cur));
@@ -1194,11 +1435,23 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
             const exp = EXPERIENCES[targetMode];
             const web = targetMode === "hotel" || targetMode === "poster";
-            const tools = web ? sceneTools : STUDIO_TOOLS;
+            const tools = web ? sceneTools : targetMode === "sketch" ? SKETCH_TOOLS : STUDIO_TOOLS;
             const seen = new Set<string>();
             const execute = async (id: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
                 if (connectSeqRef.current !== mySeq) return { error: "Inactive session" };
-                if (!web) return executeStudioTool(name, args);
+                if (!web) {
+                    const res = executeStudioTool(name, args);
+                    // Push updated canvas frame shortly after drawing/erasing so Gemini sees its own brushstrokes
+                    window.setTimeout(() => {
+                        if (connectSeqRef.current !== mySeq) return;
+                        if (pushWsFrameRef.current) pushWsFrameRef.current(true);
+                        else {
+                            streamRef.current?.requestKeyframe();
+                            repaintWebRtcRef.current?.();
+                        }
+                    }, 220);
+                    return res;
+                }
                 if (!webDriver.current || !id || seen.has(id)) return { error: "Inactive or duplicate action" };
                 seen.add(id);
                 if (turnUnlockTimerRef.current !== null) window.clearTimeout(turnUnlockTimerRef.current);
@@ -1314,7 +1567,6 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     tools,
                     thinkingLevel: web ? "minimal" : "low",
                     speechConfig: [{ voice, language: isDuplex ? "en-US" : isZh ? "zh-CN" : "en-US" }],
-                    audioConfig: { activity_handling: "start_of_activity_interrupts" },
                     mintAuthToken: true,
                 });
                 if (connectSeqRef.current !== mySeq) return;
@@ -1623,7 +1875,7 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                     );
 
                     const pushFrame = (forceKeyframe = false) => {
-                        if (!diveRef.current || diveRef.current.state !== "running" || (!web && sendingTurnRef.current)) return;
+                        if (!diveRef.current || diveRef.current.state !== "running" || (!forceKeyframe && !web && sendingTurnRef.current)) return;
                         const srcCtx = srcCanvasRef.current?.getContext("2d", { willReadFrequently: true });
                         if (!srcCtx) return;
                         if (forceKeyframe) diveRef.current.stream.requestKeyframe();
@@ -1706,7 +1958,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setOverlayGrid(false);
                 setShowRoiBox(false);
             } else if (targetMode === "sketch") {
-                strokesRef.current = makePresetSketch("rocket");
+                sketchAnimatorRef.current?.interrupt();
+                strokesRef.current = [];
+                eraseEffectsRef.current = [];
+                setSketchGroups([]);
                 setMaskEnabled(false);
             } else if (targetMode === "dashboard") {
                 strokesRef.current = [];
@@ -1814,10 +2069,48 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                             time: nowStamp(),
                         },
                     ]);
+                } else if (step.kind === "barge_in") {
+                    const dropped = sketchAnimatorRef.current?.interrupt() ?? 0;
+                    const interruptText = isZh
+                        ? (step.userInterruptZh ?? "等等，改画一下！")
+                        : (step.userInterruptEn ?? "Wait — stop and change the drawing!");
+                    setDuplexPhase("interrupted");
+                    setLiveSubtitle({ source: "user", text: `⚡ ${interruptText}` });
+                    setMessages((prev) => [
+                        ...prev,
+                        {
+                            id: `demo_barge_${runId}_${i}`,
+                            role: "user",
+                            text: `🎙️ ${interruptText}`,
+                            interrupted: true,
+                            time: nowStamp(),
+                        },
+                    ]);
+                    pushLog(
+                        "BARGE-IN",
+                        "warn",
+                        isZh
+                            ? `⚡ 模拟全双工语音打断（中断剩余 ${dropped} 笔）`
+                            : `⚡ Simulated full-duplex voice barge-in (halted ${dropped} queued strokes)`,
+                    );
+                    if (step.afterWaitMs) {
+                        await wait(step.afterWaitMs);
+                        if (!alive()) return;
+                    }
+                    if (step.captionZh || step.captionEn) {
+                        setLiveSubtitle({
+                            source: "model",
+                            text: isZh ? (step.captionZh ?? step.captionEn!) : (step.captionEn ?? step.captionZh!),
+                        });
+                    }
                 } else {
                     executeStudioTool(step.name, step.args);
                     const execMs = Math.round(performance.now() - tExec0);
                     execSum += execMs;
+                    if (step.afterWaitMs) {
+                        await wait(step.afterWaitMs);
+                        if (!alive()) return;
+                    }
                 }
             }
 
@@ -1873,7 +2166,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                 setOverlayGrid(false);
                 setShowRoiBox(false);
             } else if (nextMode === "sketch") {
+                sketchAnimatorRef.current?.interrupt();
                 strokesRef.current = makePresetSketch("rocket");
+                eraseEffectsRef.current = [];
+                syncSketchGroups();
                 setMaskEnabled(false);
             } else if (nextMode === "dashboard") {
                 strokesRef.current = [];
@@ -2075,7 +2371,11 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
 
         if (stageMode === "sketch") {
             dragRef.current = { kind: "draw" };
-            strokesRef.current = [...strokesRef.current, { color: brushColor, size: brushSize, points: [pt] }];
+            strokesRef.current = [
+                ...strokesRef.current,
+                { author: "user", group: "user", color: brushColor, size: brushSize, points: [pt] },
+            ];
+            syncSketchGroups();
             streamRef.current?.markActive();
         }
     };
@@ -2824,7 +3124,9 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                         <button
                                             type="button"
                                             onClick={() => {
+                                                sketchAnimatorRef.current?.interrupt();
                                                 strokesRef.current = strokesRef.current.slice(0, -1);
+                                                syncSketchGroups();
                                                 streamRef.current?.markActive();
                                             }}
                                             className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white sm:min-h-0"
@@ -2834,7 +3136,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                         <button
                                             type="button"
                                             onClick={() => {
+                                                sketchAnimatorRef.current?.interrupt();
                                                 strokesRef.current = [];
+                                                eraseEffectsRef.current = [];
+                                                setSketchGroups([]);
                                                 streamRef.current?.markActive();
                                             }}
                                             className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:text-slate-950 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white sm:min-h-0"
@@ -2852,7 +3157,10 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 key={p.k}
                                                 type="button"
                                                 onClick={() => {
+                                                    sketchAnimatorRef.current?.interrupt();
                                                     strokesRef.current = makePresetSketch(p.k);
+                                                    eraseEffectsRef.current = [];
+                                                    syncSketchGroups();
                                                     streamRef.current?.markActive();
                                                 }}
                                                 className="min-h-[32px] rounded-md border border-slate-900/10 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-indigo-500/35 hover:text-indigo-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#cbd5e1] dark:hover:text-white sm:min-h-0"
@@ -2860,6 +3168,30 @@ export function StudioApp({ locale, currentPath, searchIndex }: StudioAppProps) 
                                                 {isZh ? p.zh : p.en}
                                             </button>
                                         ))}
+                                        {sketchGroups.length > 0 && (
+                                            <div
+                                                className={`flex flex-wrap items-center gap-1 border-l pl-1.5 ${
+                                                    focusMode ? "border-white/15" : "border-slate-900/10 dark:border-white/10"
+                                                }`}
+                                            >
+                                                {sketchGroups.slice(0, 4).map((grp) => (
+                                                    <button
+                                                        key={grp}
+                                                        type="button"
+                                                        onClick={() => executeStudioTool("erase_group", { group: grp })}
+                                                        title={isZh ? `点击擦除「${grp}」图层` : `Click to erase "${grp}" group`}
+                                                        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition ${
+                                                            focusMode
+                                                                ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-100 hover:border-rose-400/60 hover:bg-rose-500/25 hover:text-rose-100"
+                                                                : "border-indigo-500/25 bg-indigo-500/[0.08] text-indigo-700 hover:border-rose-500/40 hover:bg-rose-500/12 hover:text-rose-700 dark:text-indigo-300 dark:hover:text-rose-300"
+                                                        }`}
+                                                    >
+                                                        <span>{grp}</span>
+                                                        <X className="h-2.5 w-2.5" />
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
                                     </>
                                 )}
 

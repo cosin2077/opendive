@@ -1,13 +1,18 @@
 import type { StageMode } from "./presets";
 
 export interface DemoActionStep {
-    kind: "web" | "studio";
+    kind: "web" | "studio" | "barge_in";
     name: string;
     args: Record<string, unknown>;
     /** Simulated real Gemini Live 1 inference wait (ms) matching live benchmarks */
     modelWaitMs: number;
+    /** Optional wait after executing this step (e.g. let animated strokes finish or pause mid-draw) */
+    afterWaitMs?: number;
     captionZh?: string;
     captionEn?: string;
+    /** Simulated user speech/text when kind === "barge_in" */
+    userInterruptZh?: string;
+    userInterruptEn?: string;
 }
 
 export interface DemoScript {
@@ -153,28 +158,163 @@ export function getDemoScript(mode: StageMode, isZh: boolean): DemoScript {
         };
     }
 
-    // Default / sketch demo
+    // Showstopper Sketch Demo: Pelican on a Bicycle -> ⚡ Mid-Draw Full-Duplex Barge-In -> Erase Pelican -> Polar Bear on the SAME Bicycle!
     return {
         mode: "sketch",
-        promptZh: "看看画布上画的是什么？把画的主体高亮框出来，并贴一张便签给它起个名字。",
-        promptEn: "What does my drawing look like right now? Highlight the main drawing and pin a sticky note naming it.",
-        startCaptionZh: "看到了！这是一枚正在点火升空的火箭草图，正在标注主体并起名…",
-        startCaptionEn: "That's a rocket launching! Highlighting the subject and pinning a name…",
+        promptZh: "帮我在画布上实时画一只鹈鹕骑自行车！",
+        promptEn: "Draw a pelican riding a bicycle live on the canvas!",
+        startCaptionZh: "好的！先画出阳光公路和自行车（group: bicycle）…",
+        startCaptionEn: "Sure! Sketching the sunlit road and bicycle first (group: bicycle)…",
         steps: [
             {
                 kind: "studio",
-                name: "highlight_region",
-                args: { x: 345, y: 120, width: 310, height: 640, label: isZh ? "星际火箭" : "Starship Rocket" },
-                modelWaitMs: 700,
+                name: "clear_canvas",
+                args: {},
+                modelWaitMs: 180,
+                afterWaitMs: 120,
+            },
+            {
+                kind: "studio",
+                name: "draw_batch",
+                args: {
+                    group: "road",
+                    items: [
+                        { kind: "line", points: [[90, 854], [910, 854]], color: "#94a3b8", lineWidth: 4 },
+                        { kind: "line", points: [[155, 892], [240, 892]], color: "#cbd5e1", lineWidth: 3 },
+                        { kind: "line", points: [[640, 892], [735, 892]], color: "#cbd5e1", lineWidth: 3 },
+                        { kind: "circle", cx: 855, cy: 145, r: 60, color: "#f59e0b", fill: "rgba(253, 224, 71, 0.55)", lineWidth: 4 },
+                    ],
+                },
+                modelWaitMs: 360,
+                afterWaitMs: 650,
+                captionZh: "正在绘制自行车车轮、车架、车座与车把…",
+                captionEn: "Sketching the bicycle wheels, frame, saddle & handlebars…",
+            },
+            {
+                kind: "studio",
+                name: "draw_batch",
+                args: {
+                    group: "bicycle",
+                    items: [
+                        // Rear & front wheels + hubs
+                        { kind: "circle", cx: 350, cy: 720, r: 125, color: "#1e293b", fill: "rgba(226, 232, 240, 0.28)", lineWidth: 5.5 },
+                        { kind: "circle", cx: 350, cy: 720, r: 16, color: "#0d9488", fill: "#14b8a6", lineWidth: 3 },
+                        { kind: "line", points: [[350, 606], [350, 834]], color: "#94a3b8", lineWidth: 2 },
+                        { kind: "line", points: [[286, 720], [414, 720]], color: "#94a3b8", lineWidth: 2 },
+                        { kind: "circle", cx: 650, cy: 720, r: 125, color: "#1e293b", fill: "rgba(226, 232, 240, 0.28)", lineWidth: 5.5 },
+                        { kind: "circle", cx: 650, cy: 720, r: 16, color: "#0d9488", fill: "#14b8a6", lineWidth: 3 },
+                        { kind: "line", points: [[650, 606], [650, 834]], color: "#94a3b8", lineWidth: 2 },
+                        { kind: "line", points: [[586, 720], [714, 720]], color: "#94a3b8", lineWidth: 2 },
+                        // Diamond frame, fork, handlebars, saddle, crank & pedal
+                        { kind: "polygon", points: [[350, 720], [438, 565], [600, 565], [485, 720]], color: "#0d9488", lineWidth: 5.5, closed: true },
+                        { kind: "line", points: [[485, 720], [428, 514]], color: "#0d9488", lineWidth: 5.5 },
+                        { kind: "line", points: [[392, 512], [468, 512]], color: "#0f172a", lineWidth: 8.5 },
+                        { kind: "line", points: [[650, 720], [594, 492]], color: "#0d9488", lineWidth: 5.5 },
+                        { kind: "curve", points: [[594, 492], [620, 470], [586, 462]], color: "#0f172a", lineWidth: 6.5 },
+                        { kind: "circle", cx: 485, cy: 720, r: 22, color: "#0f172a", fill: "#e2e8f0", lineWidth: 3.5 },
+                        { kind: "line", points: [[485, 720], [516, 766]], color: "#334155", lineWidth: 4.5 },
+                        { kind: "line", points: [[498, 766], [536, 766]], color: "#0f172a", lineWidth: 6.5 },
+                    ],
+                },
+                modelWaitMs: 420,
+                afterWaitMs: 2150,
+                captionZh: "自行车画好了！现在画骑在上面的鹈鹕（group: pelican）…",
+                captionEn: "Bicycle ready! Now sketching the pelican on the saddle (group: pelican)…",
+            },
+            {
+                kind: "studio",
+                name: "draw_batch",
+                args: {
+                    group: "pelican",
+                    items: [
+                        // Pelican body, neck, head, eye, iconic huge orange pouch beak, wing, leg
+                        { kind: "ellipse", cx: 432, cy: 432, rx: 78, ry: 82, color: "#475569", fill: "#f8fafc", lineWidth: 4.5 },
+                        { kind: "curve", points: [[470, 368], [506, 294], [522, 245]], color: "#475569", lineWidth: 10 },
+                        { kind: "circle", cx: 524, cy: 236, r: 54, color: "#475569", fill: "#ffffff", lineWidth: 4.5 },
+                        { kind: "circle", cx: 538, cy: 224, r: 9, color: "#0f172a", fill: "#0f172a", lineWidth: 2 },
+                        { kind: "line", points: [[556, 226], [682, 244]], color: "#ea580c", lineWidth: 5 },
+                        { kind: "curve", points: [[552, 242], [596, 344], [652, 314], [680, 248]], color: "#ea580c", fill: "rgba(251, 191, 36, 0.72)", lineWidth: 4.5, closed: true },
+                        { kind: "curve", points: [[455, 424], [524, 434], [588, 466]], color: "#64748b", lineWidth: 6 },
+                        { kind: "line", points: [[450, 506], [488, 634], [516, 756]], color: "#f97316", lineWidth: 5 },
+                        // Tail feathers (will be interrupted mid-draw!)
+                        { kind: "polygon", points: [[358, 430], [308, 405], [326, 456]], color: "#475569", fill: "#e2e8f0", lineWidth: 4, closed: true },
+                        { kind: "text", x: 500, y: 84, text: isZh ? "鹈鹕骑单车…" : "Pelican on a Bike…", color: "#ea580c", fontSize: 18 },
+                    ],
+                },
+                modelWaitMs: 380,
+                // Interrupt RIGHT in the middle of drawing the pelican!
+                afterWaitMs: 1180,
+            },
+            {
+                kind: "barge_in",
+                name: "barge_in",
+                args: {},
+                modelWaitMs: 180,
+                afterWaitMs: 850,
+                userInterruptZh: "等等！别画鹈鹕了，把鹈鹕擦掉，保留自行车改成北极熊骑自行车！",
+                userInterruptEn: "Wait — stop! Erase the pelican, keep the bike, and make it a polar bear riding it!",
+                captionZh: "⚡ 收到打断！立刻停止画鹈鹕，精准擦除 pelican 分组，完整保留自行车…",
+                captionEn: "⚡ Barge-in received! Halting pelican mid-stroke & erasing group 'pelican' while keeping the bike…",
+            },
+            {
+                kind: "studio",
+                name: "erase_group",
+                args: { group: "pelican" },
+                modelWaitMs: 420,
+                afterWaitMs: 920,
+                captionZh: "鹈鹕已精准擦除、自行车完好无损！正在画戴红围巾的北极熊（group: polar_bear）…",
+                captionEn: "Pelican cleanly erased while the bicycle stays untouched! Drawing the polar bear (group: polar_bear)…",
+            },
+            {
+                kind: "studio",
+                name: "draw_batch",
+                args: {
+                    group: "polar_bear",
+                    items: [
+                        // Cute fluffy polar bear tail, torso, head, round ears, snout, nose, eye, smile
+                        { kind: "circle", cx: 364, cy: 468, r: 24, color: "#334155", fill: "#ffffff", lineWidth: 4 },
+                        { kind: "ellipse", cx: 448, cy: 408, rx: 84, ry: 108, color: "#334155", fill: "#f8fafc", lineWidth: 4.5 },
+                        { kind: "circle", cx: 472, cy: 174, r: 24, color: "#334155", fill: "#ffffff", lineWidth: 4 },
+                        { kind: "circle", cx: 536, cy: 178, r: 22, color: "#334155", fill: "#f1f5f9", lineWidth: 4 },
+                        { kind: "circle", cx: 512, cy: 244, r: 76, color: "#334155", fill: "#ffffff", lineWidth: 4.5 },
+                        { kind: "ellipse", cx: 562, cy: 262, rx: 32, ry: 34, color: "#475569", fill: "#ffffff", lineWidth: 3.5 },
+                        { kind: "ellipse", cx: 580, cy: 252, rx: 11, ry: 12, color: "#0f172a", fill: "#0f172a", lineWidth: 2 },
+                        { kind: "circle", cx: 536, cy: 228, r: 10, color: "#0f172a", fill: "#0f172a", lineWidth: 2 },
+                        { kind: "arc", cx: 562, cy: 268, r: 16, startAngle: 15, endAngle: 155, color: "#0f172a", lineWidth: 3 },
+                        // Fluttering crimson scarf!
+                        { kind: "curve", points: [[466, 322], [406, 298], [364, 334], [412, 348], [466, 338]], color: "#be123c", fill: "#fb7185", lineWidth: 3.5, closed: true },
+                        { kind: "rect", x: 462, y: 310, width: 84, height: 28, color: "#be123c", fill: "#f43f5e", lineWidth: 3.5 },
+                        // Fluffy polar bear arm gripping handlebars + paw
+                        { kind: "curve", points: [[492, 384], [544, 428], [590, 466]], color: "#334155", lineWidth: 16 },
+                        { kind: "curve", points: [[492, 384], [544, 428], [590, 466]], color: "#ffffff", lineWidth: 10 },
+                        { kind: "circle", cx: 592, cy: 466, r: 22, color: "#334155", fill: "#ffffff", lineWidth: 4 },
+                        // Fluffy polar bear leg stepping on pedal + paw
+                        { kind: "curve", points: [[448, 504], [478, 634], [516, 754]], color: "#334155", lineWidth: 18 },
+                        { kind: "curve", points: [[448, 504], [478, 634], [516, 754]], color: "#ffffff", lineWidth: 12 },
+                        { kind: "ellipse", cx: 522, cy: 760, rx: 24, ry: 18, color: "#334155", fill: "#ffffff", lineWidth: 4 },
+                        // Title text
+                        { kind: "text", x: 500, y: 82, text: isZh ? "北极熊骑单车 🐻‍❄️🚲" : "Polar Bear on a Bike 🐻‍❄️🚲", color: "#4f46e5", fontSize: 19 },
+                    ],
+                },
+                modelWaitMs: 360,
+                afterWaitMs: 2650,
+                captionZh: "搞定！戴红围巾的北极熊已经稳稳骑上同一辆自行车啦！",
+                captionEn: "Done! A polar bear in a red scarf is now riding the exact same bicycle!",
             },
             {
                 kind: "studio",
                 name: "add_sticky_note",
-                args: { text: isZh ? "OpenDive 一号 🚀" : "OpenDive-1 🚀", x: 685, y: 260, color: "indigo" },
-                modelWaitMs: 480,
+                args: {
+                    text: isZh ? "⚡ 半路打断 · 保留单车改画成功" : "⚡ Mid-draw barge-in · Bike kept!",
+                    x: 695,
+                    y: 265,
+                    color: "emerald",
+                },
+                modelWaitMs: 320,
+                afterWaitMs: 300,
             },
         ],
-        finalReplyZh: "画布上是一枚正在升空的火箭！我已将主体高亮框出，并贴上「OpenDive 一号 🚀」便签。",
-        finalReplyEn: "It's a rocket taking off! I highlighted the main sketch and pinned an 'OpenDive-1 🚀' sticky note.",
+        finalReplyZh: "已按你的半路打断即时停止画鹈鹕，通过 erase_group('pelican') 精准擦除鹈鹕并完整保留自行车，紧接着在同一辆车上画出了戴红围巾的北极熊骑自行车！",
+        finalReplyEn: "Halted the pelican mid-stroke on your barge-in, erased only group 'pelican' while keeping the bicycle untouched, and sketched a scarf-wearing polar bear onto the same bike!",
     };
 }

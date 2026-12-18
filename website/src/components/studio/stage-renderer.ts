@@ -1,13 +1,23 @@
 import type { Rect } from "@opendive/stream";
 import type { Locale } from "../../lib/docs";
 import type { StageMode } from "./presets";
+import type { CanvasEraseEffect } from "./sketch-engine";
 
 export interface Stroke {
+    id?: string;
+    group?: string;
+    author?: "user" | "ai";
     color: string;
+    fill?: string;
     size: number;
     points: Array<{ x: number; y: number }>;
+    closed?: boolean;
+    smooth?: boolean;
+    /** 0..1 progressive reveal animation for AI live drawing (undefined or 1 = complete) */
+    progress?: number;
     label?: string;
     labelPos?: { x: number; y: number };
+    fontSize?: number;
 }
 
 export interface AiHighlight {
@@ -39,6 +49,7 @@ export interface StageState {
     strokes: Stroke[];
     highlights: AiHighlight[];
     notes: AiStickyNote[];
+    eraseEffects?: CanvasEraseEffect[];
     videoEl: HTMLVideoElement | null;
     mirrorCamera: boolean;
 }
@@ -335,27 +346,28 @@ export function drawSourceStage(ctx: CanvasRenderingContext2D, state: StageState
 
         if (state.strokes.length === 0) {
             ctx.fillStyle = state.isDark ? "rgba(148,163,184,0.65)" : "rgba(100,116,139,0.75)";
-            ctx.font = "500 16px Inter, 'PingFang SC', system-ui, sans-serif";
+            ctx.font = "500 15.5px Inter, 'PingFang SC', system-ui, sans-serif";
             ctx.textAlign = "center";
             ctx.fillText(
                 isZh
-                    ? "按住鼠标在这里随手涂鸦 — Gemini 会实时看着画面回应你"
-                    : "Draw freely here — Gemini watches live & responds out loud",
+                    ? "随手涂鸦，或直接命令 AI 画画 / 擦除改画（如「画一只鹈鹕骑自行车」）"
+                    : "Sketch freely — or tell AI to draw, erase & transform live (e.g. 'Draw a pelican on a bike')",
                 W / 2,
                 H / 2 - 8,
             );
-            ctx.font = "12.5px 'JetBrains Mono', 'PingFang SC', monospace";
+            ctx.font = "12px 'JetBrains Mono', 'PingFang SC', monospace";
             ctx.fillText(
                 isZh
-                    ? "也可以点下方「火箭 / 架构图 / 界面」一键加载示例"
-                    : "Or load a Rocket / Diagram / UI preset below",
+                    ? "支持全双工语音半路打断 · 或点顶部「免 Key 演示」看鹈鹕秒变北极熊"
+                    : "Supports mid-draw full-duplex barge-in · or try the keyless Pelican → Polar Bear demo",
                 W / 2,
                 H / 2 + 20,
             );
             ctx.textAlign = "left";
         }
 
-        drawStrokes(ctx, state.strokes, state.isDark);
+        drawStrokes(ctx, state.strokes, state.isDark, now);
+        drawEraseEffects(ctx, state.eraseEffects, now, isZh);
         drawAiAnnotations(ctx, state.highlights, state.notes, now, isZh);
         return;
     }
@@ -547,29 +559,172 @@ function drawMicroGrid(ctx: CanvasRenderingContext2D, W: number, H: number, isDa
     }
 }
 
-function drawStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], isDark: boolean) {
+function slicePointsByProgress(
+    points: ReadonlyArray<{ x: number; y: number }>,
+    progress: number,
+): Array<{ x: number; y: number }> {
+    if (progress >= 0.999 || points.length < 2) return [...points];
+    let total = 0;
+    const segLens: number[] = [];
+    for (let i = 1; i < points.length; i++) {
+        const dx = points[i]!.x - points[i - 1]!.x;
+        const dy = points[i]!.y - points[i - 1]!.y;
+        const d = Math.hypot(dx, dy);
+        segLens.push(d);
+        total += d;
+    }
+    if (total <= 0.001) return [points[0]!];
+    const target = total * Math.max(0.01, progress);
+    const out: Array<{ x: number; y: number }> = [points[0]!];
+    let acc = 0;
+    for (let i = 1; i < points.length; i++) {
+        const len = segLens[i - 1]!;
+        if (acc + len >= target) {
+            const frac = len > 0 ? (target - acc) / len : 0;
+            const prev = points[i - 1]!;
+            const cur = points[i]!;
+            out.push({ x: prev.x + (cur.x - prev.x) * frac, y: prev.y + (cur.y - prev.y) * frac });
+            break;
+        }
+        acc += len;
+        out.push(points[i]!);
+    }
+    return out;
+}
+
+function traceSmoothPath(ctx: CanvasRenderingContext2D, pts: ReadonlyArray<{ x: number; y: number }>, smooth?: boolean) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0]!.x, pts[0]!.y);
+    if (!smooth || pts.length < 3) {
+        for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i]!.x, pts[i]!.y);
+        }
+        return;
+    }
+    for (let i = 1; i < pts.length - 1; i++) {
+        const xc = (pts[i]!.x + pts[i + 1]!.x) / 2;
+        const yc = (pts[i]!.y + pts[i + 1]!.y) / 2;
+        ctx.quadraticCurveTo(pts[i]!.x, pts[i]!.y, xc, yc);
+    }
+    const last = pts[pts.length - 1]!;
+    ctx.lineTo(last.x, last.y);
+}
+
+function drawStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], isDark: boolean, now = 0) {
+    ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+    let activePenTip: { x: number; y: number; color: string } | null = null;
+
     for (const s of strokes) {
+        const progress = s.progress === undefined ? 1 : Math.max(0, Math.min(1, s.progress));
         if (s.points.length >= 2) {
-            ctx.strokeStyle = s.color;
-            ctx.lineWidth = s.size;
-            ctx.beginPath();
-            ctx.moveTo(s.points[0].x, s.points[0].y);
-            for (let i = 1; i < s.points.length; i++) {
-                ctx.lineTo(s.points[i].x, s.points[i].y);
+            const visiblePts = slicePointsByProgress(s.points, progress);
+            if (visiblePts.length >= 2) {
+                traceSmoothPath(ctx, visiblePts, s.smooth);
+                if (s.closed && progress >= 0.999) ctx.closePath();
+                if (s.fill && progress >= 0.65) {
+                    const prevAlpha = ctx.globalAlpha;
+                    ctx.globalAlpha = prevAlpha * Math.min(1, (progress - 0.65) / 0.35);
+                    ctx.fillStyle = s.fill;
+                    ctx.fill();
+                    ctx.globalAlpha = prevAlpha;
+                }
+                ctx.strokeStyle = s.color;
+                ctx.lineWidth = s.size;
+                ctx.stroke();
+
+                if (progress < 0.999 && s.author === "ai") {
+                    const tip = visiblePts[visiblePts.length - 1]!;
+                    activePenTip = { x: tip.x, y: tip.y, color: s.color };
+                }
             }
-            ctx.stroke();
         }
-        if (s.label && s.labelPos) {
-            ctx.fillStyle = isDark ? "#e2e8f0" : "#1e293b";
-            ctx.font = "600 13px 'JetBrains Mono', Inter, sans-serif";
+        if (s.label && s.labelPos && progress >= 0.35) {
+            const prevAlpha = ctx.globalAlpha;
+            ctx.globalAlpha = prevAlpha * Math.min(1, (progress - 0.35) / 0.65);
+            ctx.fillStyle = s.author === "ai" ? s.color : isDark ? "#e2e8f0" : "#1e293b";
+            ctx.font = `600 ${s.fontSize ?? 13}px 'JetBrains Mono', Inter, 'PingFang SC', sans-serif`;
             ctx.textAlign = "center";
             ctx.fillText(s.label, s.labelPos.x, s.labelPos.y);
             ctx.textAlign = "left";
+            ctx.globalAlpha = prevAlpha;
         }
     }
-    ctx.lineWidth = 1;
+
+    // Glowing AI stylus nib glides right along the active stroke tip
+    if (activePenTip) {
+        const pulse = 0.75 + 0.25 * Math.sin(now / 80);
+        ctx.save();
+        ctx.translate(activePenTip.x, activePenTip.y);
+        // Outer halo
+        ctx.fillStyle = `rgba(99, 102, 241, ${0.26 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+        // Ink dot
+        ctx.fillStyle = activePenTip.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.75;
+        ctx.stroke();
+        // Stylized angled pen body
+        ctx.rotate(-0.68);
+        ctx.fillStyle = "#4f46e5";
+        ctx.beginPath();
+        ctx.roundRect(4, -4, 22, 8, 3);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    ctx.restore();
+}
+
+function drawEraseEffects(
+    ctx: CanvasRenderingContext2D,
+    effects: CanvasEraseEffect[] | undefined,
+    now: number,
+    isZh: boolean,
+) {
+    if (!effects?.length) return;
+    ctx.save();
+    for (const fx of effects) {
+        const t = (now - fx.startedAt) / fx.durationMs;
+        if (t < 0 || t > 1) continue;
+        const alpha = 1 - t * t;
+        const sweepX = fx.x + fx.width * Math.min(1, t * 1.15);
+
+        ctx.fillStyle = `rgba(244, 63, 94, ${0.14 * alpha})`;
+        ctx.fillRect(fx.x, fx.y, fx.width, fx.height);
+
+        ctx.strokeStyle = `rgba(244, 63, 94, ${0.85 * alpha})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(fx.x, fx.y, fx.width, fx.height);
+        ctx.setLineDash([]);
+
+        // Animated vertical eraser sweep bar
+        ctx.fillStyle = `rgba(251, 113, 133, ${0.65 * alpha})`;
+        ctx.fillRect(Math.max(fx.x, sweepX - 10), fx.y, 10, fx.height);
+
+        // Label badge
+        const badge = isZh ? `擦除 · ${fx.label}` : `Erased · ${fx.label}`;
+        ctx.font = "600 11px 'JetBrains Mono', 'PingFang SC', monospace";
+        const tw = Math.min(200, ctx.measureText(badge).width + 16);
+        const by = Math.max(8, fx.y - 24);
+        ctx.fillStyle = `rgba(225, 29, 72, ${0.92 * alpha})`;
+        ctx.beginPath();
+        ctx.roundRect(fx.x, by, tw, 20, 6);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+        ctx.fillText(badge, fx.x + 8, by + 13.5);
+    }
+    ctx.restore();
 }
 
 function drawAiAnnotations(

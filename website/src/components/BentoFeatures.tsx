@@ -37,13 +37,13 @@ export function BentoFeatures({ locale }: { locale: Locale }) {
         },
         {
             icon: Mic,
-            badge: isZh ? "WebRTC 全双工" : "Full-Duplex",
-            title: isZh ? "实时画板、隐私遮罩与语音打断" : "Co-draw, privacy masks & barge-in",
+            badge: isZh ? "全双工画板 · 打断改画" : "Full-Duplex Drawing",
+            title: isZh ? "AI 实时作画、局部擦除与半路打断" : "Live AI drawing, selective erase & barge-in",
             desc: isZh
-                ? "接入 Gemini Live / Duplex，边画边聊、随时语音打断；敏感密钥区域在本地直接打黑遮罩，绝不离开浏览器。"
-                : "Stream live sketches or ops dashboards over WebRTC with natural voice barge-in, while local privacy masks redact secrets before frames leave.",
-            cta: isZh ? "打开画板与隐私遮罩" : "Try Co-Draw & Masks",
-            href: `${studioBase}?scene=sketch`,
+                ? "开放矢量画笔、分组精准擦除与撤销工具。让 AI 实时画「鹈鹕骑自行车」，画到一半语音打断秒擦鹈鹕、保留单车改画北极熊！"
+                : "Exposes grouped vector drawing, erase_group, and undo tools. Tell AI to draw a pelican on a bike, interrupt mid-stroke, erase only the pelican, and switch to a polar bear!",
+            cta: isZh ? "观看鹈鹕→北极熊改画演示" : "Watch Pelican → Polar Bear demo",
+            href: `${studioBase}?scene=sketch&demo=1`,
         },
         {
             icon: Film,
